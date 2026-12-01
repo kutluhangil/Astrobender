@@ -1,4 +1,4 @@
-const baseUrl = (process.env.ASTROBENDER_BASE_URL ?? 'https://astrobender.vercel.app').replace(/\/$/, '')
+const baseUrl = (process.env.ASTROBENDER_BASE_URL ?? 'https://astrobender.kutluhangil.dev').replace(/\/$/, '')
 const timeoutMs = 15_000
 
 async function request(path, expectedContentType) {

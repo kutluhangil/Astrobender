@@ -1,0 +1,6 @@
+# Send only the built bundle, self-contained API handlers, and server entrypoint
+# to macmini-server so node_modules and .git never bloat the server build cache.
+**
+!api/*.ts
+!app/dist/**
+!deploy/server.mjs

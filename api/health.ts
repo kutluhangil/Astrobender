@@ -80,7 +80,7 @@ export default async function handler(request: ApiRequest, response: ApiResponse
     status: down === 0 ? 'ok' : 'degraded',
     service: 'astrobender',
     generatedAt: new Date().toISOString(),
-    revision: process.env.VERCEL_GIT_COMMIT_SHA ?? 'local',
+    revision: process.env.APP_REVISION ?? 'local',
     upstreams,
   })
 }

@@ -5,8 +5,8 @@ import react from "@vitejs/plugin-react"
 import { defineConfig, type Plugin } from "vite"
 import { VitePWA } from "vite-plugin-pwa"
 
-// The same handlers Vercel deploys, so dev and preview return exactly the
-// shapes production does instead of proxying raw upstream payloads.
+// The same handlers deploy/server.mjs serves, so dev and preview return
+// exactly the shapes production does instead of proxying raw upstream payloads.
 const API_ROUTES: Record<string, string> = {
   '/api/tle': path.resolve(__dirname, '../api/tle.ts'),
   '/api/jpl-cad': path.resolve(__dirname, '../api/jpl-cad.ts'),
@@ -24,7 +24,7 @@ type ApiHandler = (
   },
 ) => unknown
 
-function vercelResponse(res: ServerResponse) {
+function apiResponse(res: ServerResponse) {
   const response = {
     setHeader(name: string, value: string) {
       res.setHeader(name, value)
@@ -55,7 +55,7 @@ function astrobenderApi(): Plugin {
       }
       try {
         const module = await load(file)
-        await module.default({ method: req.method, url }, vercelResponse(res))
+        await module.default({ method: req.method, url }, apiResponse(res))
       } catch (error) {
         res.statusCode = 500
         res.setHeader('Content-Type', 'application/json; charset=utf-8')

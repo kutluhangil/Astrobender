@@ -22,4 +22,4 @@ jobs:
       - run: npm ci
       - run: npm run smoke:production
         env:
-          ASTROBENDER_BASE_URL: https://astrobender.vercel.app
+          ASTROBENDER_BASE_URL: https://astrobender.kutluhangil.dev

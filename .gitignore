@@ -16,3 +16,6 @@ dist-ssr
 leo-live.zip
 .vercel
 .env*
+!deploy/.env.example
+tunnel.env
+deploy/tunnel.env

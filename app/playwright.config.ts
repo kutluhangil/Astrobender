@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 
 export default defineConfig({
   testDir: './e2e',
+  timeout: process.env.CI ? 60_000 : 45_000,
   fullyParallel: false,
   forbidOnly: true,
   retries: process.env.CI ? 1 : 0,

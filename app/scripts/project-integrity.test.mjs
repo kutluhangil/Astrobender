@@ -8,11 +8,19 @@ const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url))
 const read = (path) => readFileSync(new URL(path, `${new URL('..', import.meta.url)}/`), 'utf8')
 const readRepository = (path) => readFileSync(new URL(path, `${new URL('../../', import.meta.url)}/`), 'utf8')
 
-test('root Vercel configuration builds the nested app and exposes self-contained API functions', () => {
-  const vercel = JSON.parse(readRepository('vercel.json'))
-  assert.equal(vercel.installCommand, 'npm --prefix app ci')
-  assert.equal(vercel.buildCommand, 'npm --prefix app run build')
-  assert.equal(vercel.outputDirectory, 'app/dist')
+test('Docker + Cloudflare Tunnel deployment is configured and API handlers stay self-contained', () => {
+  assert.equal(existsSync(`${repositoryRoot}/vercel.json`), false, 'vercel.json should be removed')
+  assert.equal(existsSync(`${appRoot}/vercel.json`), false, 'app/vercel.json must not exist')
+  const compose = readRepository('deploy/compose.yaml')
+  const dockerfile = readRepository('deploy/Dockerfile')
+  assert.match(compose, /cloudflare\/cloudflared:/)
+  assert.match(compose, /read_only:\s*true/)
+  assert.match(compose, /cap_drop:\s*\[ALL\]/)
+  assert.doesNotMatch(compose, /0\.0\.0\.0:/)
+  assert.match(dockerfile, /FROM node:24-alpine/)
+  assert.match(dockerfile, /USER node/)
+  assert.equal(existsSync(`${repositoryRoot}/deploy/server.mjs`), true)
+  assert.equal(existsSync(`${repositoryRoot}/scripts/deploy.sh`), true)
   for (const name of ['jpl-cad.ts', 'nasa-feed.ts', 'health.ts', 'tle.ts']) {
     assert.equal(existsSync(`${repositoryRoot}/api/${name}`), true, `missing root api/${name}`)
     assert.doesNotMatch(readRepository(`api/${name}`), /\.\.\/app\//, `api/${name} must be self-contained`)
@@ -91,7 +99,7 @@ test('document language and font policy are self-contained', () => {
   const html = read('index.html')
   assert.match(html, /<html lang="tr">/)
   assert.doesNotMatch(html, /fonts\.googleapis\.com|fonts\.gstatic\.com/)
-  assert.match(html, /rel="canonical" href="https:\/\/astrobender\.vercel\.app\//)
+  assert.match(html, /rel="canonical" href="https:\/\/astrobender\.kutluhangil\.dev\//)
   assert.match(html, /property="og:title"/)
 })
 
@@ -102,10 +110,7 @@ test('asset attribution registry covers runtime media groups', () => {
 })
 
 test('production responses include baseline security headers', () => {
-  // The repository-root vercel.json is the only deployed config; a nested
-  // app/vercel.json would be silently ignored and drift out of sync.
-  assert.equal(existsSync(`${appRoot}/vercel.json`), false)
-  const vercel = readRepository('vercel.json')
+  const server = readRepository('deploy/server.mjs')
   for (const header of [
     'Content-Security-Policy',
     'X-Content-Type-Options',
@@ -113,7 +118,7 @@ test('production responses include baseline security headers', () => {
     'Permissions-Policy',
     'X-Frame-Options',
   ]) {
-    assert.match(vercel, new RegExp(header))
+    assert.match(server, new RegExp(header))
   }
 })
 

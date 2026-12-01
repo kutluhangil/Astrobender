@@ -24,7 +24,7 @@ type FeedKey = keyof typeof FEED_GROUPS
 // passed 99999 on 2026-07-11, so CelesTrak's TLE output drops every newer
 // object. OMM CSV carries the full number. This list must stay identical to
 // OMM_CSV_COLUMNS in app/src/lib/omm.ts; tests/tle-api.test.ts checks it.
-// The proxy stays free of app imports so Vercel bundles it as a single file.
+// The proxy stays free of app imports so it loads cleanly under Node 24.
 export const OUTPUT_COLUMNS = [
   'OBJECT_NAME',
   'OBJECT_ID',
@@ -43,8 +43,8 @@ export const OUTPUT_COLUMNS = [
 
 const REQUIRED_COLUMNS = OUTPUT_COLUMNS.filter((column) => column !== 'OBJECT_ID')
 
-// Vercel rejects function responses above 4.5 MB; fail loudly before that.
-const MAX_RESPONSE_BYTES = 4_400_000
+// Safety cap against runaway upstream payloads while allowing large satellite catalogs.
+const MAX_RESPONSE_BYTES = 16_000_000
 
 function isFeedKey(value: string | null): value is FeedKey {
   return value !== null && Object.hasOwn(FEED_GROUPS, value)

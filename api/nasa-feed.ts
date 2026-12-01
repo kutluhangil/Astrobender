@@ -64,8 +64,8 @@ function apodUrl(date?: string): string {
 /**
  * Every upstream URL is built here from a fixed allowlist. The client only
  * names a feed, so this function cannot be steered into an open proxy and the
- * CDN holds one cacheable URL per feed. Self-contained under root api/ so
- * Vercel bundles it cleanly without crossing the app/ package boundary.
+ * CDN/server holds one cacheable URL per feed. Self-contained under root api/
+ * so both Vite dev/preview and deploy/server.mjs load it cleanly on Node 24.
  */
 const FEEDS: Record<string, FeedDefinition> = {
   'donki-flares': {

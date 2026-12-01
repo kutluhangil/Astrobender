@@ -3,7 +3,7 @@
 <img src="docs/media/hero.svg" alt="Astrobender — the observatory window: planets on their orbits, a reticle locking onto Saturn and its physical profile" width="100%">
 
 <p>
-  <a href="https://astrobender.vercel.app/"><img alt="Live demo" src="https://img.shields.io/badge/live%20demo-open%20the%20observatory-ffb347?style=for-the-badge&labelColor=070b1d"></a>
+  <a href="https://astrobender.kutluhangil.dev/"><img alt="Live demo" src="https://img.shields.io/badge/live%20demo-open%20the%20observatory-ffb347?style=for-the-badge&labelColor=070b1d"></a>
   <img alt="Three.js" src="https://img.shields.io/badge/Three.js-WebGL%20scene-6ec3ff?style=for-the-badge&labelColor=070b1d">
   <img alt="SGP4" src="https://img.shields.io/badge/SGP4-satellite.js-b28dff?style=for-the-badge&labelColor=070b1d">
   <img alt="Languages" src="https://img.shields.io/badge/UI-TR%20%2F%20EN-ffb347?style=for-the-badge&labelColor=070b1d">
@@ -12,7 +12,7 @@
 <p><em>The Sun, eight planets, their moons and every tracked satellite around Earth, in one Three.js scene.<br>
 Click a body to fly to it and read its physical profile, chemistry and science notes. Then look up tonight's sky.</em></p>
 
-<a href="https://astrobender.vercel.app/"><img src="screenshots/v-desktop.png" alt="Astrobender desktop view: Earth with satellite dots and the control panels" width="100%"></a>
+<a href="https://astrobender.kutluhangil.dev/"><img src="screenshots/v-desktop.png" alt="Astrobender desktop view: Earth with satellite dots and the control panels" width="100%"></a>
 
 </div>
 
@@ -127,6 +127,14 @@ flowchart LR
 
 <img src="docs/media/divider.svg" width="100%" alt="">
 
+## Durum / Status
+
+- **Canlı adres:** https://astrobender.kutluhangil.dev
+- **Barındırma:** Ev sunucusu (`macmini-server`) üzerinde Docker (`node:24-alpine`, salt okunur, port açmaz) + Cloudflare Tunnel (`astrobender`).
+- **Yayın:** Mac üzerinden `./scripts/deploy.sh` (`deploy/.env` ve `deploy/tunnel.env` git dışındadır).
+
+<img src="docs/media/divider.svg" width="100%" alt="">
+
 ## Development
 
 ```sh
@@ -139,15 +147,18 @@ npm run verify         # lint + tests + build
 npm run build          # production bundle
 ```
 
-`NASA_API_KEY` is optional (APOD falls back to NASA's `DEMO_KEY`); `ASTROBENDER_BASE_URL` points the smoke test at a deployment.
+`NASA_API_KEY` is optional in `deploy/.env` (APOD falls back to NASA's `DEMO_KEY`); `ASTROBENDER_BASE_URL` points the smoke test at a deployment.
 
 ```
-api/                 Vercel functions: tle (GP/OMM), health, jpl-cad, nasa-feed
+api/                 Node 24 API handlers: tle (GP/OMM), health, jpl-cad, nasa-feed
+deploy/              Docker runtime (server.mjs, Dockerfile, compose.yaml)
+scripts/deploy.sh    Mac -> macmini-server build & deploy script
 app/src/
   pages/Home.tsx     observatory and HUD composition
   lib/               orbital mechanics, OMM parsing, catalogue, physical profiles, scale honesty,
-                     earth observatory, sky events, passes, Lagrange, probes, texture LOD
-  components/hud/    info cards, search, layers, planner, sky calendar, tour controls
+                     earth observatory, sky events, passes, Lagrange, probes, texture LOD,
+                     eclipse shadow, interplanetary transfer, deep links
+  components/hud/    info cards, search, layers, planner, sky calendar, transfer calculator, tour controls
   hooks/             sim clock, propagator, feeds, offline storage
 app/tests · app/e2e  unit and Playwright suites
 screenshots/         README images

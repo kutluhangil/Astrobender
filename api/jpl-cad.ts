@@ -12,8 +12,8 @@ interface ApiResponse {
 const JPL_CAD_URL =
   'https://ssd-api.jpl.nasa.gov/cad.api?date-min=now&date-max=%2B60&dist-max=0.2&diameter=true&fullname=true&sort=date'
 
-// Self-contained under root api/ (no app/ imports) so Vercel bundles it cleanly
-// on Node 24 without crossing the app/ package ESM boundary.
+// Self-contained under root api/ (no app/ imports) so both Vite dev/preview and
+// deploy/server.mjs load it directly on Node 24 without crossing the app/ boundary.
 export default async function handler(request: ApiRequest, response: ApiResponse) {
   if (request.method !== 'GET') {
     response.setHeader('Allow', 'GET')

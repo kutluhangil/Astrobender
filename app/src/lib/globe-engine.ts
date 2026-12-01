@@ -45,8 +45,8 @@ import {
   sampleTrojanCloud,
   type LagrangeScenePoint,
 } from './lagrange'
-import { getProbeHeliocentricAu } from './probe-ephemeris'
-import { SUN_SCENE_RADIUS } from './scene-scale'
+import { getProbeHeliocentricAu, getProbeTrajectoryAu } from './probe-ephemeris'
+import { MOON_SCENE_RADIUS, SUN_SCENE_RADIUS } from './scene-scale'
 import { DEEP_SPACE_PROBES, type DeepSpaceProbe } from './probes'
 import { CONSTELLATIONS } from './constellations'
 import { buildStarFieldBuffers } from './star-catalog'
@@ -57,7 +57,17 @@ import {
 } from './texture-lod'
 import { LANDING_SITES, findLandingSiteNear, type LandingSite } from './landing-sites'
 import { createAsteroidSwarm, type AsteroidSwarm } from './asteroids'
-import type { AuroraPoint, EarthEvent } from './earth-observatory'
+import {
+  GIBS_LAYERS,
+  buildGibsSnapshotUrl,
+  type AuroraPoint,
+  type EarthEvent,
+  type GibsLayerId,
+} from './earth-observatory'
+import type { Fireball } from './nasa-feeds'
+import { lunarDistances, type CloseApproachHighlight } from './jpl-small-bodies'
+import { computeEclipseShadow, sampleEclipseGroundTrack } from './eclipse-shadow'
+import { sampleHohmannArcScene } from './interplanetary-transfer'
 
 export { TOUR_SEQUENCE } from './cinematic-tour'
 
@@ -133,7 +143,30 @@ function createTextureLod(options: {
 const TEXTURE_LOD_INTERVAL_MS = 400
 
 /** Moon radius in Earth radii, the scene's unit for the Earth system. */
-const MOON_RADIUS = 0.2727
+const MOON_RADIUS = MOON_SCENE_RADIUS
+
+const EARTH_RADIUS_KM = 6371.0084
+
+/** Earth-local z-up coordinates matching SphereGeometry.rotateX(Math.PI / 2) UV mapping. */
+function latLonToEarthLocal(latDeg: number, lonDeg: number, radius: number): THREE.Vector3 {
+  const latRad = latDeg * (Math.PI / 180)
+  const lonRad = lonDeg * (Math.PI / 180)
+  return new THREE.Vector3(
+    radius * Math.cos(latRad) * Math.cos(lonRad),
+    radius * Math.cos(latRad) * Math.sin(lonRad),
+    radius * Math.sin(latRad),
+  )
+}
+
+const PROBE_TRAJECTORY_COLORS: Record<string, number> = {
+  voyager1: 0x38bdf8,
+  voyager2: 0x22d3ee,
+  jwst: 0x34d399,
+  newhorizons: 0xc084fc,
+  'europa-clipper': 0xfbbf24,
+  juno: 0xfb923c,
+  'parker-solar-probe': 0xf97316,
+}
 
 /** Runtime state for a rendered planet or moon */
 interface PlanetRuntime {
@@ -188,6 +221,7 @@ export interface EngineCallbacks {
   ) => { x: number; y: number; z: number; ang: number } | null
   onPinSelected?: (pin: { lat: number; lon: number; text: string; landingSite?: LandingSite | null } | null) => void
   onSelectBody?: (bodyId: CelestialBodyId) => void
+  onSelectProbe?: (probe: DeepSpaceProbe) => void
   onTargetChanged?: (bodyId: CelestialBodyId) => void
   onTourEnded?: () => void
 }
@@ -641,10 +675,27 @@ export class GlobeEngine {
   private moonOrbitLine: THREE.Line
   private earthLandmarks: THREE.Group
   private earthObservatoryMarkers: THREE.Group
+  private fireballMarkers: THREE.Group
   private auroraOverlay: THREE.Points
+  private gibsMesh: THREE.Mesh
+  private gibsMat: THREE.MeshBasicMaterial
+  private gibsTexture: THREE.Texture | null = null
+  private gibsRequestId = 0
+  private closeApproachGroup: THREE.Group
+  private eclipseShadowGroup: THREE.Group
+  private eclipseTrackLine: THREE.Line | null = null
+  private eclipseUmbraMesh: THREE.Mesh
+  private eclipsePenumbraMesh: THREE.Mesh
+  private eclipseConeMesh: THREE.Mesh
+  private eclipseShadowEnabled = false
+  private lastEclipseTrackDay: number | null = null
+  private transferArcGroup: THREE.Group
+  private transferPair: { from: PlanetaryBodyId; to: PlanetaryBodyId } | null = null
+  private lastTransferBuildMs = Number.NaN
   private focusTarget: CelestialBodyId = 'earth'
   private planetRuntimes: PlanetRuntime[] = []
   private probeGroup: THREE.Group | null = null
+  private probeTrajectoriesGroup: THREE.Group | null = null
   private cometGroup: THREE.Group | null = null
   private lagrangeGroup: THREE.Group | null = null
   private lastTrojanUpdateReal = 0
@@ -827,6 +878,71 @@ export class GlobeEngine {
     this.earthObservatoryMarkers = new THREE.Group()
     this.earthObservatoryMarkers.visible = false
     this.earth.add(this.earthObservatoryMarkers)
+    this.fireballMarkers = new THREE.Group()
+    this.fireballMarkers.visible = false
+    this.earth.add(this.fireballMarkers)
+
+    // NASA GIBS live daily Earth overlay (MODIS Clouds / VIIRS Thermal / VIIRS TrueColor)
+    const gibsGeo = new THREE.SphereGeometry(1.018, 96, 96)
+    gibsGeo.rotateX(Math.PI / 2)
+    this.gibsMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    })
+    this.gibsMesh = new THREE.Mesh(gibsGeo, this.gibsMat)
+    this.gibsMesh.visible = false
+    this.earth.add(this.gibsMesh)
+
+    // Solar eclipse shadow projection (umbra + penumbra discs on Earth + lunar shadow cone)
+    this.eclipseShadowGroup = new THREE.Group()
+    this.eclipseShadowGroup.visible = false
+    this.eclipsePenumbraMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x050814,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    )
+    this.eclipseUmbraMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    )
+    this.eclipseShadowGroup.add(this.eclipsePenumbraMesh)
+    this.eclipseShadowGroup.add(this.eclipseUmbraMesh)
+    this.earth.add(this.eclipseShadowGroup)
+
+    this.eclipseConeMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, MOON_RADIUS * 0.92, 1, 32, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x0b1020,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    )
+    this.eclipseConeMesh.visible = false
+    this.scene.add(this.eclipseConeMesh)
+
+    // JPL CAD close-approach lunar-distance ring & markers around Earth
+    this.closeApproachGroup = new THREE.Group()
+    this.closeApproachGroup.visible = false
+    this.scene.add(this.closeApproachGroup)
+
+    // Interplanetary Hohmann transfer trajectory arc (anchored to the Sun)
+    this.transferArcGroup = new THREE.Group()
+    this.transferArcGroup.visible = false
+    this.scene.add(this.transferArcGroup)
     this.auroraOverlay = new THREE.Points(
       new THREE.BufferGeometry(),
       new THREE.PointsMaterial({
@@ -1040,6 +1156,7 @@ export class GlobeEngine {
     // COSMIC ENVIRONMENTS — Deep Space Probes, Constellations
     // ═══════════════════════════════════════════════════════════════════════
     this.probeGroup = this.makeProbes()
+    this.probeTrajectoriesGroup = this.makeProbeTrajectories()
     this.cometGroup = this.makeComets()
     this.cometGroup.visible = false
     this.scene.add(this.cometGroup)
@@ -1058,6 +1175,10 @@ export class GlobeEngine {
     if (this.probeGroup) {
       this.probeGroup.visible = false
       this.scene.add(this.probeGroup)
+    }
+    if (this.probeTrajectoriesGroup) {
+      this.probeTrajectoriesGroup.visible = false
+      this.scene.add(this.probeTrajectoriesGroup)
     }
     if (this.constellationGroup && this.skyGroup) {
       this.constellationGroup.visible = false
@@ -1955,6 +2076,18 @@ export class GlobeEngine {
       const raycaster = new THREE.Raycaster()
       raycaster.setFromCamera(mouse, this.camera)
 
+      // Check clickable deep-space probe markers first when the probes layer is active
+      if (this.probeGroup?.visible) {
+        const probeHits = raycaster.intersectObjects(this.probeGroup.children, false)
+        if (probeHits.length > 0) {
+          const probe = probeHits[0].object.userData.probe as DeepSpaceProbe | undefined
+          if (probe) {
+            this.cb.onSelectProbe?.(probe)
+            return
+          }
+        }
+      }
+
       // Test all celestial bodies in 3D scene (Earth, Moon, Sun, Planets, Moons)
       const pickables: { mesh: THREE.Mesh; id: CelestialBodyId; name: string }[] = [
         { mesh: this.earth, id: 'earth', name: '🌍 EARTH' },
@@ -2128,7 +2261,17 @@ export class GlobeEngine {
         const scene = compressHeliocentricPosition(heliocentric)
         probe.position.set(scene.x, scene.y, scene.z).add(this.sun.position)
       }
+      if (this.probeTrajectoriesGroup) {
+        this.probeTrajectoriesGroup.position.copy(this.sun.position)
+      }
     }
+    if (this.transferArcGroup.visible && this.transferPair) {
+      this.transferArcGroup.position.copy(this.sun.position)
+      if (!Number.isFinite(this.lastTransferBuildMs) || Math.abs(simMs - this.lastTransferBuildMs) > 6 * 3_600_000) {
+        this.rebuildTransferArc(simMs)
+      }
+    }
+    this.updateEclipseShadow(simMs)
     ;(this.cloudsMat.uniforms.uSunDir.value as THREE.Vector3).copy(
       this.earthMat.uniforms.uSunDir.value as THREE.Vector3,
     )
@@ -2577,6 +2720,7 @@ export class GlobeEngine {
     this.marker.visible = false
     this.signalCone.visible = false
     this.earthObservatoryMarkers.visible = target === 'earth'
+    this.fireballMarkers.visible = target === 'earth' && this.fireballMarkers.children.length > 0
     this.auroraOverlay.visible =
       target === 'earth' && this.auroraOverlay.geometry.getAttribute('position') !== undefined
     const info = this.getTargetBodyInfo(target)
@@ -2676,6 +2820,357 @@ export class GlobeEngine {
 
   setProbesVisible(v: boolean) {
     if (this.probeGroup) this.probeGroup.visible = v
+    if (this.probeTrajectoriesGroup) this.probeTrajectoriesGroup.visible = v
+  }
+
+  /** Smoothly aims the camera at a deep-space probe's current Horizons scene position. */
+  focusProbe(probeId: string): boolean {
+    const simMs = this.cb.getSimTime()
+    const heliocentric = getProbeHeliocentricAu(probeId, simMs)
+    if (!heliocentric) return false
+    this.setProbesVisible(true)
+    const scenePos = compressHeliocentricPosition(heliocentric)
+    const targetWorld = new THREE.Vector3(scenePos.x, scenePos.y, scenePos.z).add(this.sun.position)
+    this.flyToActive = false
+    this.controls.target.copy(targetWorld)
+    const offset = targetWorld.clone().normalize().multiplyScalar(6)
+    if (offset.lengthSq() < 1) offset.set(4, 3, 4)
+    this.camera.position.copy(targetWorld).add(offset)
+    this.controls.update()
+    return true
+  }
+
+  /** Energy-scaled NASA CNEOS fireball entry markers on Earth's surface. */
+  setFireballMarkers(fireballs: Fireball[]) {
+    let previousTexture: THREE.Texture | null = null
+    for (const child of this.fireballMarkers.children) {
+      if (child instanceof THREE.Sprite) {
+        previousTexture ??= child.material.map
+        child.material.dispose()
+      }
+    }
+    previousTexture?.dispose()
+    this.fireballMarkers.clear()
+
+    const located = fireballs.filter(
+      (item): item is Fireball & { latitude: number; longitude: number } =>
+        item.latitude !== null && item.longitude !== null,
+    )
+    if (located.length === 0) {
+      this.fireballMarkers.visible = false
+      return
+    }
+
+    const ringTex = makeRingTexture()
+    for (const item of located.slice(0, 32)) {
+      const kt = item.impactEnergyKt ?? 0.1
+      const size = THREE.MathUtils.clamp(0.026 + Math.log10(Math.max(0.05, kt) + 1) * 0.032, 0.028, 0.09)
+      const color = kt >= 1 ? 0xf43f5e : kt >= 0.3 ? 0xf97316 : 0xfbbf24
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: ringTex,
+          color,
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        }),
+      )
+      sprite.position.copy(latLonToEarthLocal(item.latitude, item.longitude, 1.032))
+      sprite.scale.setScalar(size)
+      sprite.userData = { fireball: item }
+      this.fireballMarkers.add(sprite)
+    }
+    this.fireballMarkers.visible = this.focusTarget === 'earth'
+  }
+
+  /**
+   * 3D JPL CAD close-approach layer around Earth: a 1 LD lunar-distance reference
+   * ring plus approach markers scaled logarithmically by lunar distance.
+   */
+  setCloseApproachOverlay(
+    approaches: CloseApproachHighlight[],
+    highlighted: CloseApproachHighlight | null = null,
+  ) {
+    for (const child of this.closeApproachGroup.children) {
+      if (child instanceof THREE.Mesh || child instanceof THREE.Line) {
+        child.geometry.dispose()
+        if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose())
+        else child.material.dispose()
+      }
+    }
+    this.closeApproachGroup.clear()
+
+    if (approaches.length === 0) {
+      this.closeApproachGroup.visible = false
+      return
+    }
+
+    // 1 LD reference ring matches the Moon's mean scene radius (~9.5 Earth radii).
+    const ldSceneRadius = 384_400 / 40_463.15789473684
+    const ringPts: THREE.Vector3[] = []
+    for (let i = 0; i <= 96; i++) {
+      const a = (i / 96) * Math.PI * 2
+      ringPts.push(new THREE.Vector3(Math.cos(a) * ldSceneRadius, Math.sin(a) * ldSceneRadius, 0))
+    }
+    const ring = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(ringPts),
+      new THREE.LineBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.32,
+      }),
+    )
+    this.closeApproachGroup.add(ring)
+
+    const visibleItems = approaches.slice(0, 24)
+    visibleItems.forEach((item, index) => {
+      const ld = Math.max(0.05, lunarDistances(item.approach.distanceAu))
+      // Inside 1 LD stays linear to the Moon ring; beyond 1 LD compresses logarithmically
+      const sceneDist =
+        ld <= 1
+          ? Math.max(1.35, ld * ldSceneRadius)
+          : ldSceneRadius * (1 + Math.log2(ld) * 0.45)
+      // Deterministic azimuth/inclination derived from designation hash so markers never stack
+      let hash = index * 2654435761
+      for (let c = 0; c < item.approach.designation.length; c++) {
+        hash = ((hash << 5) - hash + item.approach.designation.charCodeAt(c)) | 0
+      }
+      const az = (((hash >>> 0) % 360) * Math.PI) / 180
+      const el = ((((hash >>> 8) % 60) - 30) * Math.PI) / 180
+      const pos = new THREE.Vector3(
+        sceneDist * Math.cos(el) * Math.cos(az),
+        sceneDist * Math.cos(el) * Math.sin(az),
+        sceneDist * Math.sin(el),
+      )
+
+      const isActive =
+        highlighted !== null &&
+        highlighted.approach.designation === item.approach.designation &&
+        highlighted.approach.closeApproachDate === item.approach.closeApproachDate
+      const marker = new THREE.Mesh(
+        new THREE.SphereGeometry(isActive ? 0.2 : 0.11, 14, 14),
+        new THREE.MeshBasicMaterial({ color: isActive ? 0xf43f5e : ld < 1 ? 0xf97316 : 0xfbbf24 }),
+      )
+      marker.position.copy(pos)
+      this.closeApproachGroup.add(marker)
+
+      if (isActive) {
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), pos]),
+          new THREE.LineBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.75 }),
+        )
+        this.closeApproachGroup.add(line)
+      }
+    })
+
+    this.closeApproachGroup.visible = true
+  }
+
+  /** Enables or disables the real-time 3D solar eclipse umbra/penumbra shadow & ground track. */
+  setEclipseShadowVisible(visible: boolean, referenceTimeMs?: number) {
+    this.eclipseShadowEnabled = visible
+    if (!visible) {
+      this.eclipseShadowGroup.visible = false
+      this.eclipseConeMesh.visible = false
+      this.clearEclipseTrack()
+      return
+    }
+    const targetMs = referenceTimeMs ?? this.cb.getSimTime()
+    this.rebuildEclipseTrack(targetMs)
+    this.updateEclipseShadow(targetMs)
+  }
+
+  private clearEclipseTrack() {
+    if (this.eclipseTrackLine) {
+      this.eclipseShadowGroup.remove(this.eclipseTrackLine)
+      this.eclipseTrackLine.geometry.dispose()
+      ;(this.eclipseTrackLine.material as THREE.Material).dispose()
+      this.eclipseTrackLine = null
+    }
+    this.lastEclipseTrackDay = null
+  }
+
+  private rebuildEclipseTrack(centerTimeMs: number) {
+    this.clearEclipseTrack()
+    const track = sampleEclipseGroundTrack(centerTimeMs, 3.5, 3)
+    this.lastEclipseTrackDay = Math.floor(centerTimeMs / 86_400_000)
+    if (track.length < 2) return
+    const pts = track.map((p) => latLonToEarthLocal(p.lat, p.lon, 1.022))
+    this.eclipseTrackLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.85,
+      }),
+    )
+    this.eclipseShadowGroup.add(this.eclipseTrackLine)
+  }
+
+  private updateEclipseShadow(simMs: number) {
+    if (!this.eclipseShadowEnabled) return
+    const dayKey = Math.floor(simMs / 86_400_000)
+    if (this.lastEclipseTrackDay !== dayKey) {
+      this.rebuildEclipseTrack(simMs)
+    }
+    const shadow = computeEclipseShadow(simMs)
+    if (!shadow) {
+      this.eclipseShadowGroup.visible = this.eclipseTrackLine !== null
+      this.eclipseUmbraMesh.visible = false
+      this.eclipsePenumbraMesh.visible = false
+      this.eclipseConeMesh.visible = false
+      return
+    }
+
+    this.eclipseShadowGroup.visible = true
+    const normal = latLonToEarthLocal(shadow.lat, shadow.lon, 1).normalize()
+    const surfacePos = normal.clone().multiplyScalar(1.019)
+    const umbraPos = normal.clone().multiplyScalar(1.021)
+
+    const penumbraSceneR = THREE.MathUtils.clamp(shadow.penumbraRadiusKm / EARTH_RADIUS_KM, 0.05, 0.55)
+    const umbraSceneR = shadow.centralHit
+      ? THREE.MathUtils.clamp(Math.max(shadow.umbraRadiusKm, 90) / EARTH_RADIUS_KM, 0.025, 0.14)
+      : 0
+
+    this.eclipsePenumbraMesh.visible = true
+    this.eclipsePenumbraMesh.position.copy(surfacePos)
+    this.eclipsePenumbraMesh.scale.setScalar(penumbraSceneR)
+    this.eclipsePenumbraMesh.lookAt(normal.clone().multiplyScalar(2))
+
+    this.eclipseUmbraMesh.visible = shadow.centralHit && umbraSceneR > 0
+    if (this.eclipseUmbraMesh.visible) {
+      this.eclipseUmbraMesh.position.copy(umbraPos)
+      this.eclipseUmbraMesh.scale.setScalar(umbraSceneR)
+      this.eclipseUmbraMesh.lookAt(normal.clone().multiplyScalar(2))
+    }
+
+    // Shadow cone connecting Moon to Earth's sub-shadow point in world space
+    this.earth.updateMatrixWorld(true)
+    const worldSurface = surfacePos.clone().applyMatrix4(this.earth.matrixWorld)
+    const moonPos = this.moon.position
+    const span = moonPos.distanceTo(worldSurface)
+    if (Number.isFinite(span) && span > 0.2) {
+      this.eclipseConeMesh.visible = true
+      this.eclipseConeMesh.position.copy(worldSurface).add(moonPos).multiplyScalar(0.5)
+      this.eclipseConeMesh.scale.set(1, span, 1)
+      const dir = moonPos.clone().sub(worldSurface).normalize()
+      this.eclipseConeMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)
+    } else {
+      this.eclipseConeMesh.visible = false
+    }
+  }
+
+  /** Draws or clears a Sun-anchored 3D Hohmann transfer arc between two planets. */
+  setTransferArc(from: PlanetaryBodyId | null, to: PlanetaryBodyId | null) {
+    if (!from || !to || from === to) {
+      this.transferPair = null
+      this.transferArcGroup.visible = false
+      this.clearTransferArc()
+      return
+    }
+    this.transferPair = { from, to }
+    this.rebuildTransferArc(this.cb.getSimTime())
+    this.transferArcGroup.position.copy(this.sun.position)
+    this.transferArcGroup.visible = true
+  }
+
+  private clearTransferArc() {
+    for (const child of this.transferArcGroup.children) {
+      if (child instanceof THREE.Line || child instanceof THREE.Mesh) {
+        child.geometry.dispose()
+        if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose())
+        else child.material.dispose()
+      }
+    }
+    this.transferArcGroup.clear()
+  }
+
+  private rebuildTransferArc(simMs: number) {
+    this.clearTransferArc()
+    if (!this.transferPair) return
+    this.lastTransferBuildMs = simMs
+    const pts = sampleHohmannArcScene(this.transferPair.from, this.transferPair.to, simMs, 96).map(
+      ({ x, y, z }) => new THREE.Vector3(x, y, z),
+    )
+    if (pts.length < 2) return
+    const arc = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.9,
+      }),
+    )
+    this.transferArcGroup.add(arc)
+
+    const startMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0x34d399 }),
+    )
+    startMarker.position.copy(pts[0])
+    this.transferArcGroup.add(startMarker)
+
+    const endMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
+    )
+    endMarker.position.copy(pts[pts.length - 1])
+    this.transferArcGroup.add(endMarker)
+  }
+
+  /**
+   * Loads a daily NASA GIBS equirectangular satellite layer (MODIS Clouds,
+   * VIIRS Thermal, or VIIRS True Color) onto the Earth globe overlay sphere.
+   */
+  setGibsLayer(
+    layer: GibsLayerId | null,
+    dateIso: string,
+    callbacks?: { onLoaded?: () => void; onError?: (message: string) => void },
+  ) {
+    const requestId = ++this.gibsRequestId
+    if (!layer) {
+      this.gibsMesh.visible = false
+      if (this.gibsTexture) {
+        this.gibsTexture.dispose()
+        this.gibsTexture = null
+        this.gibsMat.map = null
+        this.gibsMat.needsUpdate = true
+      }
+      return
+    }
+    let url: string
+    try {
+      url = buildGibsSnapshotUrl(layer, dateIso)
+    } catch (error) {
+      callbacks?.onError?.(error instanceof Error ? error.message : String(error))
+      return
+    }
+    const spec = GIBS_LAYERS[layer]
+    const loader = new THREE.TextureLoader()
+    loader.setCrossOrigin('anonymous')
+    loader.load(
+      url,
+      (texture) => {
+        if (this.disposed || this.gibsRequestId !== requestId) {
+          texture.dispose()
+          return
+        }
+        texture.colorSpace = THREE.SRGBColorSpace
+        texture.anisotropy = 4
+        this.gibsTexture?.dispose()
+        this.gibsTexture = texture
+        this.gibsMat.map = texture
+        this.gibsMat.opacity = spec.opacity
+        this.gibsMat.needsUpdate = true
+        this.gibsMesh.visible = true
+        callbacks?.onLoaded?.()
+      },
+      undefined,
+      () => {
+        if (this.disposed || this.gibsRequestId !== requestId) return
+        callbacks?.onError?.(`NASA GIBS layer "${spec.layerName}" failed to load for ${dateIso}`)
+      },
+    )
   }
 
   setConstellationsVisible(vis: boolean) {
@@ -2693,12 +3188,39 @@ export class GlobeEngine {
     const group = new THREE.Group()
     for (const p of DEEP_SPACE_PROBES) {
       if (!p.rendered) continue
-      const geo = new THREE.SphereGeometry(0.08, 16, 16)
-      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      const color = PROBE_TRAJECTORY_COLORS[p.id] ?? 0x38bdf8
+      const geo = new THREE.SphereGeometry(0.11, 16, 16)
+      const mat = new THREE.MeshBasicMaterial({ color })
       const mesh = new THREE.Mesh(geo, mat)
       mesh.name = p.name
       mesh.userData.probe = p
       group.add(mesh)
+    }
+    return group
+  }
+
+  /** Builds 2024–2032 compressed heliocentric trajectory arcs from the baked JPL Horizons table. */
+  private makeProbeTrajectories(): THREE.Group {
+    const group = new THREE.Group()
+    for (const p of DEEP_SPACE_PROBES) {
+      if (!p.rendered) continue
+      const samples = getProbeTrajectoryAu(p.id)
+      if (samples.length < 2) continue
+      const pts = samples.map((au) => {
+        const s = compressHeliocentricPosition(au)
+        return new THREE.Vector3(s.x, s.y, s.z)
+      })
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({
+          color: PROBE_TRAJECTORY_COLORS[p.id] ?? 0x38bdf8,
+          transparent: true,
+          opacity: 0.48,
+          blending: THREE.AdditiveBlending,
+        }),
+      )
+      line.name = `${p.id}-trajectory`
+      group.add(line)
     }
     return group
   }
@@ -2876,6 +3398,8 @@ export class GlobeEngine {
     // Detail textures live in shader uniforms, which the scene traversal below
     // does not reach, so they are released explicitly.
     this.moonLod?.release()
+    this.gibsTexture?.dispose()
+    this.gibsTexture = null
     const releaseLods = (runtimes: PlanetRuntime[]) => {
       for (const runtime of runtimes) {
         runtime.lod?.release()

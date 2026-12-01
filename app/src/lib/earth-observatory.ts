@@ -84,6 +84,75 @@ export interface EarthObservatoryCache {
 
 export const EARTH_OBSERVATORY_CACHE_KEY = 'astrobender.earth-observatory.v1'
 
+export type GibsLayerId = 'clouds' | 'thermal' | 'true-color'
+
+export interface GibsLayerSpec {
+  id: GibsLayerId
+  layerName: string
+  format: 'image/png' | 'image/jpeg'
+  labelTr: string
+  labelEn: string
+  opacity: number
+}
+
+export const GIBS_SNAPSHOT_BASE_URL = 'https://wvs.earthdata.nasa.gov/api/v1/snapshot'
+
+export const GIBS_LAYERS: Record<GibsLayerId, GibsLayerSpec> = {
+  clouds: {
+    id: 'clouds',
+    layerName: 'MODIS_Terra_Cloud_Fraction_Day',
+    format: 'image/png',
+    labelTr: 'MODIS Bulut',
+    labelEn: 'MODIS Clouds',
+    opacity: 0.72,
+  },
+  thermal: {
+    id: 'thermal',
+    layerName: 'VIIRS_SNPP_Thermal_Anomalies_375m_All',
+    format: 'image/png',
+    labelTr: 'VIIRS Termal',
+    labelEn: 'VIIRS Thermal',
+    opacity: 0.92,
+  },
+  'true-color': {
+    id: 'true-color',
+    layerName: 'VIIRS_SNPP_CorrectedReflectance_TrueColor',
+    format: 'image/jpeg',
+    labelTr: 'VIIRS Günlük',
+    labelEn: 'VIIRS Daily',
+    opacity: 0.85,
+  },
+}
+
+/**
+ * Default imagery date two UTC days behind now so NASA GIBS global swaths are
+ * fully stitched rather than showing an incomplete half-orbit strip.
+ */
+export function defaultGibsImageryDate(nowMs = Date.now()): string {
+  return new Date(nowMs - 2 * 86_400_000).toISOString().slice(0, 10)
+}
+
+/** Builds a CORS-enabled NASA Worldview Snapshot URL for a global equirectangular globe texture. */
+export function buildGibsSnapshotUrl(layer: GibsLayerId, dateIso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso) || !Number.isFinite(Date.parse(`${dateIso}T00:00:00Z`))) {
+    throw new Error(`Invalid NASA GIBS imagery date: ${dateIso}`)
+  }
+  const spec = GIBS_LAYERS[layer]
+  if (!spec) throw new Error(`Unknown NASA GIBS layer: ${layer}`)
+  const params = new URLSearchParams({
+    REQUEST: 'GetSnapshot',
+    TIME: dateIso,
+    BBOX: '-90,-180,90,180',
+    CRS: 'EPSG:4326',
+    LAYERS: spec.layerName,
+    WRAP: 'day',
+    FORMAT: spec.format,
+    WIDTH: '1024',
+    HEIGHT: '512',
+  })
+  return `${GIBS_SNAPSHOT_BASE_URL}?${params}`
+}
+
 export const EARTH_DATA_URLS = {
   eonet: 'https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=24',
   usgs: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson',

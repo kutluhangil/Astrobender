@@ -117,7 +117,7 @@ const DATASETS: SourceDataset[] = [
     labelTr: 'Kuyruklu yıldız yörüngeleri',
     labelEn: 'Comet orbits',
     sourceUrl: 'https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html',
-    verifiedAt: '2026-10-19',
+    verifiedAt: '2026-11-28',
     maxAgeDays: SOURCE_REVIEW_MAX_AGE_DAYS,
     why: 'SBDB refits cometary elements as new astrometry arrives, and the drift the UI quotes moves with them.',
   },

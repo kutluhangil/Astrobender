@@ -301,13 +301,14 @@ export const PLANETARY_ELEMENTS: Record<PlanetaryBodyId, PlanetaryElements> = {
     longitudePerihelionDeg: element(171.34038, 0),
     longitudeAscendingNodeDeg: element(59.09895, 0),
   },
+  // JPL Horizons current-apparition osculating elements (DES=67P; CAP, epoch JD 2461372.5 / 2026-11-28).
   'churyumov-gerasimenko': {
-    semiMajorAxisAu: element(3.46224949, 0),
-    eccentricity: element(0.64090813, 0),
-    inclinationDeg: element(7.04029, 0),
-    meanLongitudeDeg: element(270.48778, 5588.00465),
-    longitudePerihelionDeg: element(62.93382, 0),
-    longitudeAscendingNodeDeg: element(50.13557, 0),
+    semiMajorAxisAu: element(3.45897248, 0),
+    eccentricity: element(0.64945407, 0),
+    inclinationDeg: element(3.86593, 0),
+    meanLongitudeDeg: element(276.48119, 5595.9476),
+    longitudePerihelionDeg: element(58.52512, 0),
+    longitudeAscendingNodeDeg: element(36.28436, 0),
   },
   'pons-brooks': {
     semiMajorAxisAu: element(17.18491452, 0),

@@ -29,7 +29,7 @@ export interface CometDefinition {
   sourceUrl: string
 }
 
-export const COMET_DRIFT_REFERENCE_DATE = '2026-08-19'
+export const COMET_DRIFT_REFERENCE_DATE = '2026-11-28'
 
 export const COMETS: readonly CometDefinition[] = [
   {
@@ -44,7 +44,7 @@ export const COMETS: readonly CometDefinition[] = [
     inclinationDeg: 162.19,
     eccentricity: 0.96794,
     solutionEpoch: '1968-02-21',
-    horizonsDriftAu: 0.183,
+    horizonsDriftAu: 0.185,
     summaryTr:
       'Ters yönde dolanan, çıplak gözle tekrar tekrar görülmüş tek kısa periyotlu kuyruklu yıldızdır. Orionid ve Eta Aquariid meteor yağmurlarını besler.',
     summaryEn:
@@ -57,13 +57,13 @@ export const COMETS: readonly CometDefinition[] = [
     name: 'Churyumov-Gerasimenko',
     nameTr: 'Çuryumov–Gerasimenko',
     nucleusRadiusKm: 1.7,
-    perihelionAu: 1.2432,
-    aphelionAu: 5.681,
-    periodYears: 6.44,
-    inclinationDeg: 7.04,
-    eccentricity: 0.64091,
-    solutionEpoch: '2015-10-10',
-    horizonsDriftAu: 0.276,
+    perihelionAu: 1.2125,
+    aphelionAu: 5.705,
+    periodYears: 6.43,
+    inclinationDeg: 3.87,
+    eccentricity: 0.64945,
+    solutionEpoch: '2026-11-28',
+    horizonsDriftAu: 0.001,
     summaryTr:
       'Rosetta’nın yörüngesine girdiği, Philae’nin yüzeyine indiği çift loblu kuyruklu yıldızdır. Yoğunluğu 0.533 g/cm³ ile sudan çok düşüktür.',
     summaryEn:
@@ -82,7 +82,7 @@ export const COMETS: readonly CometDefinition[] = [
     inclinationDeg: 74.19,
     eccentricity: 0.95456,
     solutionEpoch: '2023-09-13',
-    horizonsDriftAu: 0.003,
+    horizonsDriftAu: 0.054,
     summaryTr:
       'Ani parlama patlamalarıyla tanınan kriyovolkanik bir kuyruklu yıldızdır; en son 2024’te günberisinden geçti.',
     summaryEn:
@@ -101,7 +101,7 @@ export const COMETS: readonly CometDefinition[] = [
     inclinationDeg: 11.34,
     eccentricity: 0.84694,
     solutionEpoch: '2024-02-25',
-    horizonsDriftAu: 0.002,
+    horizonsDriftAu: 0.004,
     summaryTr:
       'Bilinen en kısa periyotlu kuyruklu yıldızlardandır (3.3 yıl); Güney ve Kuzey Taurid meteor yağmurlarını besler. Sıradaki günberisi 10 Şubat 2027.',
     summaryEn:

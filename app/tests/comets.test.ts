@@ -73,3 +73,15 @@ test('2P/Encke reaches its next perihelion on 2027-02-10, as the SBDB period pre
   assert.equal(new Date(closest.timeMs).toISOString().slice(0, 10), '2027-02-10')
   assert.ok(Math.abs(closest.distance - 0.3396) < 0.001)
 })
+
+test('67P/Churyumov-Gerasimenko matches the 2026-11-28 JPL Horizons apparition within 0.005 AU', () => {
+  const position = heliocentricPositionAu('churyumov-gerasimenko', Date.UTC(2026, 10, 28))
+  // JPL Horizons COMMAND='DES=67P; CAP', CENTER='500@10', REF_PLANE='FRAME' on 2026-11-28 00:00 TDB
+  const horizons = { x: 0.2648437421040086, y: -3.805338373144006, z: -1.913843263103824 }
+  const driftAu = Math.hypot(
+    position.x - horizons.x,
+    position.y - horizons.y,
+    position.z - horizons.z,
+  )
+  assert.ok(driftAu < 0.005, `67P drifted ${driftAu.toFixed(5)} AU from JPL Horizons`)
+})

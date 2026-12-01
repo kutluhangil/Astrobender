@@ -125,5 +125,13 @@ test('planet spheres are drawn at their catalogued radius and only the Sun is sh
     assert.ok(Math.abs(size.ratio - 1) < 0.05, `${bodyId} drawn at ${size.ratio} of true radius`)
   }
   const sun = getSizeHonesty('sun')
-  assert.ok(sun && sun.ratio < 0.05, 'the Sun is the declared exception')
+  assert.ok(sun && sun.ratio < 0.05 && sun.status === 'shrunk', 'the Sun is the declared shrunk exception')
+
+  const moon = getSizeHonesty('moon')
+  assert.ok(moon && moon.status === 'true' && Math.abs(moon.ratio - 1) < 0.02, 'the Moon is drawn at true Earth-relative radius')
+
+  for (const smallMoon of ['phobos', 'deimos', 'styx', 'nix', 'kerberos', 'hydra'] as const) {
+    const size = getSizeHonesty(smallMoon)
+    assert.ok(size && size.status === 'enlarged' && size.ratio > 1.5, `${smallMoon} must disclose enlargement`)
+  }
 })

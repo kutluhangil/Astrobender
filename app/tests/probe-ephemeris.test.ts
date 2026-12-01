@@ -4,6 +4,8 @@ import {
   PROBE_EPHEMERIS_META,
   getProbeCoverage,
   getProbeHeliocentricAu,
+  getProbeTelemetry,
+  getProbeTrajectoryAu,
   hasProbeEphemeris,
 } from '../src/lib/probe-ephemeris.ts'
 import { DEEP_SPACE_PROBES } from '../src/lib/probes.ts'
@@ -82,4 +84,22 @@ test('sampled trajectories stay continuous across the whole window', () => {
     assert.ok(step < 0.15, `discontinuity of ${step} au at ${new Date(timeMs).toISOString()}`)
     previous = current
   }
+})
+
+test('probe trajectory arcs and live telemetry expose physical distances, speed, and light delay', () => {
+  const arc = getProbeTrajectoryAu('voyager1')
+  assert.ok(arc.length > 100)
+  for (const point of arc) {
+    assert.ok(Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z))
+  }
+  assert.deepEqual(getProbeTrajectoryAu('unknown-probe'), [])
+
+  const telemetry = getProbeTelemetry('voyager1', Date.UTC(2026, 10, 28))
+  assert.ok(telemetry)
+  assert.ok(telemetry.heliocentricAu > 165 && telemetry.heliocentricAu < 180, `v1 dist ${telemetry.heliocentricAu} AU`)
+  assert.ok(telemetry.heliocentricSpeedKmS > 15 && telemetry.heliocentricSpeedKmS < 19, `v1 speed ${telemetry.heliocentricSpeedKmS} km/s`)
+  assert.ok(telemetry.earthDistanceAu > 164 && telemetry.earthDistanceAu < 181)
+  assert.ok(telemetry.lightTimeSeconds > 75_000)
+
+  assert.equal(getProbeTelemetry('voyager1', Date.UTC(1977, 8, 5)), null)
 })

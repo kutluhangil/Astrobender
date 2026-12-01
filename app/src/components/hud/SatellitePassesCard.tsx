@@ -1,8 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { OmmElements } from '@/lib/omm'
 import { compassPoint, predictPasses, type SatellitePass } from '@/lib/satellite-passes'
 import type { SkyObserver } from '@/lib/sky-events'
 import { pickLanguage, type UiLanguage } from '@/lib/ui-language'
+import PassSkyPlot from './PassSkyPlot'
 
 /** Element sets older than this give pass times off by minutes; they are not shown. */
 const MAX_ELEMENT_AGE_DAYS = 14
@@ -33,6 +34,11 @@ function formatTime(date: Date, language: UiLanguage): string {
 
 export default function SatellitePassesCard({ targets, observer, fromMs, language, onShowPass }: SatellitePassesCardProps) {
   const t = (tr: string, en: string) => pickLanguage(language, tr, en)
+  const [expandedPassKey, setExpandedPassKey] = useState<string | null>(null)
+  const targetByNorad = useMemo(
+    () => new Map(targets.map((item) => [item.norad, item] as const)),
+    [targets],
+  )
   // SGP4 drag error grows symmetrically away from an element set's epoch,
   // whether the simulation clock sits ahead of or behind the catalog epoch.
   const oldestAgeDays = targets.length === 0
@@ -93,26 +99,53 @@ export default function SatellitePassesCard({ targets, observer, fromMs, languag
             <p className="mt-2 text-[9px] text-slate-400">{t('Önümüzdeki 72 saatte görünür geçiş yok.', 'No visible passes in the next 72 hours.')}</p>
           ) : (
             <ol className="mt-2 space-y-1.5">
-              {result.passes.slice(0, 8).map((pass) => (
-                <li key={`${pass.norad}-${pass.rise.at.getTime()}`} className="rounded-lg border border-white/8 bg-black/20 px-2 py-1.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-mono text-[9px] font-semibold text-sky-100">{pass.name}</span>
-                    <span className="font-mono text-[8px] text-slate-400">{formatTime(pass.visibleFrom ?? pass.rise.at, language)}</span>
-                  </div>
-                  <div className="mt-0.5 font-mono text-[8px] text-slate-300">
-                    {compassPoint(pass.rise.azimuthDeg, language)} → {t('en yüksek', 'max')} {Math.round(pass.culmination.elevationDeg)}° {compassPoint(pass.culmination.azimuthDeg, language)} → {compassPoint(pass.set.azimuthDeg, language)}
-                    {' · '}
-                    {Math.max(1, Math.round(((pass.visibleTo ?? pass.set.at).getTime() - (pass.visibleFrom ?? pass.rise.at).getTime()) / 60_000))} {t('dk görünür', 'min visible')}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onShowPass(pass.norad, pass.culmination.at.getTime())}
-                    className="mt-1 font-mono text-[8px] text-sky-200 hover:text-sky-100"
-                  >
-                    {t('Simülasyonda göster', 'Show in simulation')} →
-                  </button>
-                </li>
-              ))}
+              {result.passes.slice(0, 8).map((pass) => {
+                const passKey = `${pass.norad}-${pass.rise.at.getTime()}`
+                const plotOpen = expandedPassKey === passKey
+                const targetElements = targetByNorad.get(pass.norad)
+                return (
+                  <li key={passKey} className="rounded-lg border border-white/8 bg-black/20 px-2 py-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-mono text-[9px] font-semibold text-sky-100">{pass.name}</span>
+                      <span className="font-mono text-[8px] text-slate-400">{formatTime(pass.visibleFrom ?? pass.rise.at, language)}</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[8px] text-slate-300">
+                      {compassPoint(pass.rise.azimuthDeg, language)} → {t('en yüksek', 'max')} {Math.round(pass.culmination.elevationDeg)}° {compassPoint(pass.culmination.azimuthDeg, language)} → {compassPoint(pass.set.azimuthDeg, language)}
+                      {' · '}
+                      {Math.max(1, Math.round(((pass.visibleTo ?? pass.set.at).getTime() - (pass.visibleFrom ?? pass.rise.at).getTime()) / 60_000))} {t('dk görünür', 'min visible')}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => onShowPass(pass.norad, pass.culmination.at.getTime())}
+                        className="font-mono text-[8px] text-sky-200 hover:text-sky-100"
+                      >
+                        {t('Simülasyonda göster', 'Show in simulation')} →
+                      </button>
+                      {observer && targetElements && (
+                        <button
+                          type="button"
+                          aria-expanded={plotOpen}
+                          onClick={() => setExpandedPassKey(plotOpen ? null : passKey)}
+                          className="font-mono text-[8px] text-cyan-300/85 hover:text-cyan-100"
+                        >
+                          {plotOpen
+                            ? t('Gökyüzü haritasını gizle', 'Hide sky plot')
+                            : t('Gökyüzü haritası', 'Sky plot')}
+                        </button>
+                      )}
+                    </div>
+                    {plotOpen && observer && targetElements && (
+                      <PassSkyPlot
+                        elements={targetElements}
+                        observer={observer}
+                        pass={pass}
+                        language={language}
+                      />
+                    )}
+                  </li>
+                )
+              })}
             </ol>
           )}
         </>

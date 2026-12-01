@@ -5,6 +5,7 @@ import {
   NASA_FEED_SOURCES,
   flareClassRank,
   stormScale,
+  type Fireball,
   type ProbeRange,
 } from '@/lib/nasa-feeds'
 import { pickLanguage, type UiLanguage } from '@/lib/ui-language'
@@ -12,6 +13,12 @@ import { pickLanguage, type UiLanguage } from '@/lib/ui-language'
 interface NasaDataPanelProps {
   onClose: () => void
   language?: UiLanguage
+  fireballsOnGlobe?: boolean
+  onToggleFireballsOnGlobe?: (fireballs: Fireball[]) => void
+  onSelectFireball?: (fireball: Fireball) => void
+  eclipseShadowActive?: boolean
+  onShowEclipseShadow?: (eclipse: Eclipse) => void
+  onClearEclipseShadow?: () => void
 }
 
 type Tab = NasaTopic | 'eclipses'
@@ -229,28 +236,73 @@ function ImpactRiskTab({ t }: { t: Translate }) {
   )
 }
 
-function FireballsTab({ language, t }: { language: UiLanguage; t: Translate }) {
+function FireballsTab({
+  language,
+  t,
+  fireballsOnGlobe,
+  onToggleFireballsOnGlobe,
+  onSelectFireball,
+}: {
+  language: UiLanguage
+  t: Translate
+  fireballsOnGlobe?: boolean
+  onToggleFireballsOnGlobe?: (fireballs: Fireball[]) => void
+  onSelectFireball?: (fireball: Fireball) => void
+}) {
   const feed = useNasaTopic('fireballs', true)
   return (
     <FeedView state={feed} onRetry={() => void feed.refresh()} t={t}>
       {(fireballs) => (
         <>
-          <SectionTitle>{t('Hükümet sensörlerinin kaydettiği son bolidler', 'Latest fireballs seen by US government sensors')}</SectionTitle>
-          <ul className="space-y-1.5">
-            {fireballs.map((fireball) => (
-              <Row
-                key={fireball.date}
-                title={formatDate(fireball.date, language)}
-                meta={`${
-                  fireball.latitude === null || fireball.longitude === null
-                    ? t('Konum yok', 'No location')
-                    : `${fireball.latitude.toFixed(1)}°, ${fireball.longitude.toFixed(1)}°`
-                } · ${fireball.altitudeKm === null ? '—' : `${fireball.altitudeKm} km`} · ${
-                  fireball.velocityKmS === null ? '—' : `${fireball.velocityKmS} km/s`
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <SectionTitle>{t('Son bolidler', 'Latest fireballs')}</SectionTitle>
+            {onToggleFireballsOnGlobe && (
+              <button
+                type="button"
+                aria-pressed={Boolean(fireballsOnGlobe)}
+                onClick={() => onToggleFireballsOnGlobe(fireballs)}
+                className={`rounded-md border px-2 py-1 font-mono text-[8px] transition-colors ${
+                  fireballsOnGlobe
+                    ? 'border-amber-400/55 bg-amber-400/20 text-amber-100'
+                    : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                 }`}
-                aside={fireball.impactEnergyKt === null ? '—' : `${fireball.impactEnergyKt} kt`}
-              />
-            ))}
+              >
+                {fireballsOnGlobe
+                  ? t("3B Dünya'dan kaldır", 'Hide from 3D Earth')
+                  : t("3B Dünya'da göster", 'Show on 3D Earth')}
+              </button>
+            )}
+          </div>
+          <ul className="space-y-1.5">
+            {fireballs.map((fireball) => {
+              const hasCoord = fireball.latitude !== null && fireball.longitude !== null
+              return (
+                <Row
+                  key={fireball.date}
+                  title={
+                    hasCoord && onSelectFireball ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectFireball(fireball)}
+                        className="text-left text-amber-100 underline decoration-amber-400/30 underline-offset-2 hover:text-amber-50"
+                      >
+                        {formatDate(fireball.date, language)}
+                      </button>
+                    ) : (
+                      formatDate(fireball.date, language)
+                    )
+                  }
+                  meta={`${
+                    !hasCoord
+                      ? t('Konum yok', 'No location')
+                      : `${fireball.latitude!.toFixed(1)}°, ${fireball.longitude!.toFixed(1)}°`
+                  } · ${fireball.altitudeKm === null ? '—' : `${fireball.altitudeKm} km`} · ${
+                    fireball.velocityKmS === null ? '—' : `${fireball.velocityKmS} km/s`
+                  }`}
+                  aside={fireball.impactEnergyKt === null ? '—' : `${fireball.impactEnergyKt} kt`}
+                />
+              )
+            })}
           </ul>
           <div className="mt-3"><SourceLink href={NASA_FEED_SOURCES.fireball} label="CNEOS Fireballs" /></div>
         </>
@@ -432,11 +484,35 @@ const ECLIPSE_TYPE_LABELS: Record<Eclipse['type'], { tr: string; en: string }> =
   penumbral: { tr: 'Yarıgölge', en: 'Penumbral' },
 }
 
-function EclipsesTab({ language, t }: { language: UiLanguage; t: Translate }) {
+function EclipsesTab({
+  language,
+  t,
+  eclipseShadowActive,
+  onShowEclipseShadow,
+  onClearEclipseShadow,
+}: {
+  language: UiLanguage
+  t: Translate
+  eclipseShadowActive?: boolean
+  onShowEclipseShadow?: (eclipse: Eclipse) => void
+  onClearEclipseShadow?: () => void
+}) {
   const [nowMs] = useState(() => Date.now())
   const eclipses = upcomingEclipses(nowMs, 8)
   return (
     <>
+      {eclipseShadowActive && onClearEclipseShadow && (
+        <div className="mb-2 flex items-center justify-between rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1.5 font-mono text-[8.5px] text-amber-100">
+          <span>{t('3B tutulma gölge konisi etkin', '3D eclipse shadow cone active')}</span>
+          <button
+            type="button"
+            onClick={onClearEclipseShadow}
+            className="rounded border border-amber-300/30 px-1.5 py-0.5 text-[8px] hover:bg-amber-300/15"
+          >
+            {t('Kapat', 'Clear')}
+          </button>
+        </div>
+      )}
       <ul className="space-y-1.5">
         {eclipses.map((eclipse) => (
           <Row
@@ -445,7 +521,20 @@ function EclipsesTab({ language, t }: { language: UiLanguage; t: Translate }) {
               eclipse.kind === 'solar' ? 'Güneş tutulması' : 'Ay tutulması',
               eclipse.kind === 'solar' ? 'solar eclipse' : 'lunar eclipse',
             )}`}
-            meta={language === 'tr' ? eclipse.regionTr : eclipse.regionEn}
+            meta={
+              <>
+                <div>{language === 'tr' ? eclipse.regionTr : eclipse.regionEn}</div>
+                {eclipse.kind === 'solar' && onShowEclipseShadow && (
+                  <button
+                    type="button"
+                    onClick={() => onShowEclipseShadow(eclipse)}
+                    className="mt-1 inline-flex rounded border border-amber-400/35 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[8px] text-amber-200 hover:bg-amber-400/20"
+                  >
+                    {t('3B gölgeyi göster →', 'Show 3D shadow →')}
+                  </button>
+                )}
+              </>
+            }
             aside={
               <>
                 <div>{formatDate(eclipse.date, language)} {eclipse.date.slice(0, 4)}</div>
@@ -471,7 +560,16 @@ function EclipsesTab({ language, t }: { language: UiLanguage; t: Translate }) {
   )
 }
 
-export default function NasaDataPanel({ onClose, language = 'tr' }: NasaDataPanelProps) {
+export default function NasaDataPanel({
+  onClose,
+  language = 'tr',
+  fireballsOnGlobe,
+  onToggleFireballsOnGlobe,
+  onSelectFireball,
+  eclipseShadowActive,
+  onShowEclipseShadow,
+  onClearEclipseShadow,
+}: NasaDataPanelProps) {
   const [tab, setTab] = useState<Tab>('space-weather')
   const t: Translate = (tr, en) => pickLanguage(language, tr, en)
 
@@ -520,12 +618,28 @@ export default function NasaDataPanel({ onClose, language = 'tr' }: NasaDataPane
       <div role="tabpanel" className="max-h-[48vh] overflow-y-auto p-3">
         {tab === 'space-weather' && <SpaceWeatherTab language={language} t={t} />}
         {tab === 'impact-risk' && <ImpactRiskTab t={t} />}
-        {tab === 'fireballs' && <FireballsTab language={language} t={t} />}
+        {tab === 'fireballs' && (
+          <FireballsTab
+            language={language}
+            t={t}
+            fireballsOnGlobe={fireballsOnGlobe}
+            onToggleFireballsOnGlobe={onToggleFireballsOnGlobe}
+            onSelectFireball={onSelectFireball}
+          />
+        )}
         {tab === 'voyager' && <VoyagerTab t={t} />}
         {tab === 'earth' && <EarthTab language={language} t={t} />}
         {tab === 'picture' && <PictureTab t={t} />}
         {tab === 'exoplanets' && <ExoplanetsTab t={t} />}
-        {tab === 'eclipses' && <EclipsesTab language={language} t={t} />}
+        {tab === 'eclipses' && (
+          <EclipsesTab
+            language={language}
+            t={t}
+            eclipseShadowActive={eclipseShadowActive}
+            onShowEclipseShadow={onShowEclipseShadow}
+            onClearEclipseShadow={onClearEclipseShadow}
+          />
+        )}
       </div>
     </section>
   )

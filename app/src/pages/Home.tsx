@@ -6,8 +6,20 @@ import { satrecFromElements } from '@/lib/omm'
 import type { SatInfo } from '@/lib/satellites'
 import { LANDING_SITES } from '@/lib/landing-sites'
 import { missionEventTimeMs, type MissionEvent } from '@/lib/mission-timeline'
-import type { CloseApproachHighlight } from '@/lib/jpl-small-bodies'
+import {
+  upcomingCloseApproaches,
+  type CloseApproachHighlight,
+} from '@/lib/jpl-small-bodies'
 import type { CelestialBodyId } from '@/lib/planets'
+import type { PlanetaryBodyId } from '@/lib/orbital-mechanics'
+import {
+  buildDeepLinkSearch,
+  parseDeepLink,
+  type DeepLinkLayerId,
+} from '@/lib/deep-link'
+import type { Eclipse } from '@/lib/eclipses'
+import type { Fireball } from '@/lib/nasa-feeds'
+import type { DeepSpaceProbe } from '@/lib/probes'
 import { useSimClock } from '@/hooks/useSimClock'
 import { useTleData } from '@/hooks/useTleData'
 import { usePropagator } from '@/hooks/usePropagator'
@@ -32,10 +44,12 @@ import OpeningWordmark from '@/components/OpeningWordmark'
 import OfflineBanner from '@/components/hud/OfflineBanner'
 import PrepareOfflineControl from '@/components/hud/PrepareOfflineControl'
 import type { LandingSite } from '@/lib/landing-sites'
-import type {
-  EarthEvent,
-  EarthLayerVisibility,
-  EarthLayerId,
+import {
+  defaultGibsImageryDate,
+  type EarthEvent,
+  type EarthLayerVisibility,
+  type EarthLayerId,
+  type GibsLayerId,
 } from '@/lib/earth-observatory'
 import { useEarthObservatory } from '@/hooks/useEarthObservatory'
 import { useSmallBodies } from '@/hooks/useSmallBodies'
@@ -61,12 +75,13 @@ const SmallBodiesPanel = lazy(() => import('@/components/hud/SmallBodiesPanel'))
 const NasaDataPanel = lazy(() => import('@/components/hud/NasaDataPanel'))
 const SkywatchPanel = lazy(() => import('@/components/hud/SkywatchPanel'))
 const MeteorFlowOverlay = lazy(() => import('@/components/hud/MeteorFlowOverlay'))
+const TransferCalculatorPanel = lazy(() => import('@/components/hud/TransferCalculatorPanel'))
+const ProbeInfoCard = lazy(() => import('@/components/hud/ProbeInfoCard'))
 const AboutAstrobenderModal = lazy(() => import('@/components/hud/AboutAstrobenderModal'))
 const FallbackTable = lazy(() => import('@/components/FallbackTable'))
 
 const EARTH_R = 6371
 const EMPTY_SATS: SatInfo[] = []
-const DEEP_LINK_SPEEDS = [-240, -60, -10, 1, 10, 60, 240]
 /** ISS (ZARYA) and Tiangong's core module CSS (TIANHE): the stations bright enough to plan for. */
 const PASS_TARGET_NORADS = [25544, 48274]
 
@@ -120,8 +135,9 @@ export default function Home() {
   )
   const [showOrbit, setShowOrbit] = useState(true)
   const [showFoot, setShowFoot] = useState(true)
+  const [initialDeepLink] = useState(() => parseDeepLink(window.location.search))
   const [follow, setFollow] = useState(false)
-  const [focusBody, setFocusBody] = useState<CelestialBodyId>('earth')
+  const [focusBody, setFocusBody] = useState<CelestialBodyId>(() => initialDeepLink.body ?? 'earth')
   const [bodySelectionRevision, setBodySelectionRevision] = useState(0)
   const [selectedPin, setSelectedPin] = useState<{ lat: number; lon: number; text: string; landingSite?: LandingSite | null } | null>(null)
   const [fps, setFps] = useState(0)
@@ -137,30 +153,46 @@ export default function Home() {
 
   // Cosmic environment states
   const [audioPlaying, setAudioPlaying] = useState(false)
-  const [planetaryOrbitsVisible, setPlanetaryOrbitsVisible] = useState(false)
-  const [probesVisible, setProbesVisible] = useState(false)
-  const [constellationsVisible, setConstellationsVisible] = useState(false)
-  const [cometsVisible, setCometsVisible] = useState(false)
-  const [lagrangeVisible, setLagrangeVisible] = useState(false)
-  const [missionTimelineOpen, setMissionTimelineOpen] = useState(false)
-  const [asteroidsVisible, setAsteroidsVisible] = useState(false)
-  const [earthObservatoryOpen, setEarthObservatoryOpen] = useState(false)
+  const [planetaryOrbitsVisible, setPlanetaryOrbitsVisible] = useState(() => initialDeepLink.layers.includes('orbits'))
+  const [probesVisible, setProbesVisible] = useState(() => initialDeepLink.layers.includes('probes'))
+  const [constellationsVisible, setConstellationsVisible] = useState(() => initialDeepLink.layers.includes('constellations'))
+  const [cometsVisible, setCometsVisible] = useState(() => initialDeepLink.layers.includes('comets'))
+  const [lagrangeVisible, setLagrangeVisible] = useState(() => initialDeepLink.layers.includes('lagrange'))
+  const [missionTimelineOpen, setMissionTimelineOpen] = useState(() => initialDeepLink.layers.includes('timeline'))
+  const [asteroidsVisible, setAsteroidsVisible] = useState(() => initialDeepLink.layers.includes('asteroids'))
+  const [earthObservatoryOpen, setEarthObservatoryOpen] = useState(() => initialDeepLink.layers.includes('earth'))
   const [earthLayerVisibility, setEarthLayerVisibility] = useState<EarthLayerVisibility>({
     eonet: true,
     usgs: true,
     aurora: true,
   })
-  const [smallBodiesOpen, setSmallBodiesOpen] = useState(false)
-  const [nasaDataOpen, setNasaDataOpen] = useState(false)
-  const [skywatchOpen, setSkywatchOpen] = useState(false)
+  const [smallBodiesOpen, setSmallBodiesOpen] = useState(() => initialDeepLink.layers.includes('small-bodies'))
+  const [nasaDataOpen, setNasaDataOpen] = useState(() => initialDeepLink.layers.includes('nasa'))
+  const [skywatchOpen, setSkywatchOpen] = useState(() => initialDeepLink.layers.includes('skywatch'))
+  const [transferOpen, setTransferOpen] = useState(() => initialDeepLink.layers.includes('transfer'))
+  const [transferPair, setTransferPair] = useState<{ from: PlanetaryBodyId; to: PlanetaryBodyId }>({
+    from: 'earth',
+    to: 'mars',
+  })
+  const [transferArcVisible, setTransferArcVisible] = useState(false)
+  const [selectedProbe, setSelectedProbe] = useState<DeepSpaceProbe | null>(null)
+  const [fireballsOnGlobe, setFireballsOnGlobe] = useState(false)
+  const [fireballOverlayData, setFireballOverlayData] = useState<Fireball[]>([])
+  const [cadOverlayVisible, setCadOverlayVisible] = useState(false)
+  const [highlightedApproach, setHighlightedApproach] = useState<CloseApproachHighlight | null>(null)
+  const [eclipseShadowActive, setEclipseShadowActive] = useState(false)
+  const [gibsLayer, setGibsLayer] = useState<GibsLayerId | null>(null)
+  const [gibsDate, setGibsDate] = useState<string>(() => defaultGibsImageryDate())
+  const [gibsLoading, setGibsLoading] = useState(false)
+  const [gibsError, setGibsError] = useState<string | null>(null)
   const [meteorFlowVisible, setMeteorFlowVisible] = useState(false)
   const [skywatchCalculatedAt, setSkywatchCalculatedAt] = useState(() => Date.now())
   // Reported in the status port so the close-range satellite reduction is
   // visible rather than a silent drop in the record count.
   const [satelliteThinning, setSatelliteThinning] = useState(1)
   const [residentTextureBytes, setResidentTextureBytes] = useState(0)
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark')
-  const [uiLanguage, setUiLanguage] = useState<UiLanguage>('tr')
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => initialDeepLink.theme ?? 'dark')
+  const [uiLanguage, setUiLanguage] = useState<UiLanguage>(() => initialDeepLink.lang ?? 'tr')
   const [searchNotice, setSearchNotice] = useState<string | null>(null)
   const earthObservatory = useEarthObservatory(earthObservatoryOpen)
   const smallBodies = useSmallBodies(smallBodiesOpen)
@@ -305,6 +337,7 @@ export default function Home() {
 
   const handleSelectBody = useCallback((body: CelestialBodyId) => {
     setSelectedPin(null)
+    setSelectedProbe(null)
     setMeteorFlowVisible(false)
     setFocusBody(body)
     setBodyInfoOpen(true)
@@ -323,6 +356,7 @@ export default function Home() {
         setLayersOpen(false)
         setSmallBodiesOpen(false)
         setNasaDataOpen(false)
+        setTransferOpen(false)
       }
       return next
     })
@@ -334,6 +368,7 @@ export default function Home() {
       if (next) {
         setEarthObservatoryOpen(false)
         setNasaDataOpen(false)
+        setTransferOpen(false)
         setLayersOpen(false)
       }
       return next
@@ -348,6 +383,7 @@ export default function Home() {
         setSmallBodiesOpen(false)
         setSkywatchOpen(false)
         setMissionTimelineOpen(false)
+        setTransferOpen(false)
         setLayersOpen(false)
       }
       return next
@@ -362,6 +398,22 @@ export default function Home() {
         setEarthObservatoryOpen(false)
         setSmallBodiesOpen(false)
         setNasaDataOpen(false)
+        setTransferOpen(false)
+        setLayersOpen(false)
+      }
+      return next
+    })
+  }, [])
+
+  const handleToggleTransfer = useCallback(() => {
+    setTransferOpen((current) => {
+      const next = !current
+      if (next) {
+        setEarthObservatoryOpen(false)
+        setSmallBodiesOpen(false)
+        setNasaDataOpen(false)
+        setSkywatchOpen(false)
+        setMissionTimelineOpen(false)
         setLayersOpen(false)
       }
       return next
@@ -408,6 +460,81 @@ export default function Home() {
     earthObservatory.events,
     earthObservatoryOpen,
   ])
+
+  useEffect(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    engine.setFireballMarkers(fireballsOnGlobe ? fireballOverlayData : [])
+  }, [fireballsOnGlobe, fireballOverlayData])
+
+  useEffect(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    if (!cadOverlayVisible) {
+      engine.setCloseApproachOverlay([], null)
+      return
+    }
+    const highlights = upcomingCloseApproaches(
+      smallBodies.approaches,
+      smallBodies.updatedAt ?? Date.now(),
+    )
+    engine.setCloseApproachOverlay(highlights, highlightedApproach)
+  }, [cadOverlayVisible, highlightedApproach, smallBodies.approaches, smallBodies.updatedAt])
+
+  useEffect(() => {
+    engineRef.current?.setTransferArc(
+      transferArcVisible ? transferPair.from : null,
+      transferArcVisible ? transferPair.to : null,
+    )
+  }, [transferArcVisible, transferPair])
+
+  useEffect(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    if (!gibsLayer) {
+      setGibsLoading(false)
+      setGibsError(null)
+      engine.setGibsLayer(null, gibsDate)
+      return
+    }
+    setGibsLoading(true)
+    setGibsError(null)
+    engine.setGibsLayer(gibsLayer, gibsDate, {
+      onLoaded: () => {
+        setGibsLoading(false)
+        setGibsError(null)
+      },
+      onError: (message) => {
+        setGibsLoading(false)
+        setGibsError(message)
+      },
+    })
+  }, [gibsLayer, gibsDate])
+
+  const handleToggleFireballsOnGlobe = useCallback((fireballs: Fireball[]) => {
+    setFireballOverlayData(fireballs)
+    setFireballsOnGlobe((prev) => {
+      const next = !prev
+      if (next) handleSelectBody('earth')
+      return next
+    })
+  }, [handleSelectBody])
+
+  const handleSelectFireball = useCallback((fireball: Fireball) => {
+    if (fireball.latitude === null || fireball.longitude === null) return
+    setFireballsOnGlobe(true)
+    setFireballOverlayData((prev) =>
+      prev.some((item) => item.date === fireball.date) ? prev : [fireball, ...prev],
+    )
+    handleSelectBody('earth')
+    engineRef.current?.showEarthCoordinate(fireball.latitude, fireball.longitude)
+    const energy = fireball.impactEnergyKt !== null ? ` · ${fireball.impactEnergyKt.toFixed(2)} kt` : ''
+    setSelectedPin({
+      lat: fireball.latitude,
+      lon: fireball.longitude,
+      text: `${uiLanguage === 'tr' ? 'Bolid' : 'Fireball'} ${fireball.date.slice(0, 10)}${energy}`,
+    })
+  }, [handleSelectBody, uiLanguage])
 
   const handleToggleAudio = useCallback(() => {
     const playing = audioSynthRef.current.toggle()
@@ -598,6 +725,8 @@ export default function Home() {
   const handleShowCloseApproach = useCallback((highlight: CloseApproachHighlight) => {
     selectSat(null)
     clock.setTime(highlight.timeMs)
+    setCadOverlayVisible(true)
+    setHighlightedApproach(highlight)
     handleSelectBody(highlight.namedBody?.bodyId ?? 'earth')
     setSmallBodiesOpen(false)
     setLayersOpen(false)
@@ -607,6 +736,114 @@ export default function Home() {
         : `${highlight.approach.fullName} close approach loaded into the simulation clock (${highlight.approach.closeApproachDate} TDB).`,
     )
   }, [clock, handleSelectBody, selectSat, uiLanguage])
+
+  const handleShowEclipseShadow = useCallback((eclipse: Eclipse) => {
+    const parsed = Date.parse(`${eclipse.date}T${eclipse.timeTd}Z`)
+    if (!Number.isFinite(parsed)) return
+    selectSat(null)
+    clock.setTime(parsed)
+    clock.setSpeed(60)
+    handleSelectBody('earth')
+    engineRef.current?.setEclipseShadowVisible(true, parsed)
+    setEclipseShadowActive(true)
+    setNasaDataOpen(false)
+    setLayersOpen(false)
+    setSearchNotice(
+      uiLanguage === 'tr'
+        ? `${eclipse.date} Güneş tutulması 3B umbra/penumbra gölgesi açıldı (60× hız).`
+        : `${eclipse.date} solar eclipse 3D umbra/penumbra shadow enabled (60× speed).`,
+    )
+  }, [clock, handleSelectBody, selectSat, uiLanguage])
+
+  const handleClearEclipseShadow = useCallback(() => {
+    setEclipseShadowActive(false)
+    engineRef.current?.setEclipseShadowVisible(false)
+  }, [])
+
+  const handleSelectProbeFromPanel = useCallback((probe: DeepSpaceProbe) => {
+    setProbesVisible(true)
+    engineRef.current?.setProbesVisible(true)
+    setSelectedProbe(probe)
+    setBodyInfoOpen(false)
+    setSmallBodiesOpen(false)
+    setLayersOpen(false)
+    engineRef.current?.focusProbe(probe.id)
+  }, [])
+
+  const handleToggleTransferArc = useCallback((visible: boolean) => {
+    setTransferArcVisible(visible)
+    if (visible) {
+      setPlanetaryOrbitsVisible(true)
+      engineRef.current?.setPlanetaryOrbitsVisible(true)
+    }
+  }, [])
+
+  const handleJumpToTransferWindow = useCallback((timeMs: number) => {
+    clock.setTime(timeMs)
+    setPlanetaryOrbitsVisible(true)
+    engineRef.current?.setPlanetaryOrbitsVisible(true)
+    setTransferArcVisible(true)
+    handleSelectBody('sun')
+    setSearchNotice(
+      uiLanguage === 'tr'
+        ? 'Sıradaki Hohmann fırlatma penceresine gidildi.'
+        : 'Jumped to the next Hohmann launch window.',
+    )
+  }, [clock, handleSelectBody, uiLanguage])
+
+  const handleCopyDeepLink = useCallback(() => {
+    const activeLayers: DeepLinkLayerId[] = []
+    if (planetaryOrbitsVisible) activeLayers.push('orbits')
+    if (probesVisible) activeLayers.push('probes')
+    if (constellationsVisible) activeLayers.push('constellations')
+    if (asteroidsVisible) activeLayers.push('asteroids')
+    if (cometsVisible) activeLayers.push('comets')
+    if (lagrangeVisible) activeLayers.push('lagrange')
+    if (earthObservatoryOpen) activeLayers.push('earth')
+    if (smallBodiesOpen) activeLayers.push('small-bodies')
+    if (nasaDataOpen) activeLayers.push('nasa')
+    if (skywatchOpen) activeLayers.push('skywatch')
+    if (missionTimelineOpen) activeLayers.push('timeline')
+    if (transferOpen) activeLayers.push('transfer')
+
+    const search = buildDeepLinkSearch({
+      body: focusBody,
+      timeMs: clock.getTime(),
+      speed: clock.speed,
+      sat: selectedNorad,
+      layers: activeLayers,
+      lang: uiLanguage,
+      theme,
+    })
+    const nextUrl = `${window.location.origin}${window.location.pathname}${search}`
+    window.history.replaceState(null, '', nextUrl)
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(nextUrl).then(
+        () => setSearchNotice(uiLanguage === 'tr' ? 'Sahne bağlantısı panoya kopyalandı.' : 'Scene link copied to clipboard.'),
+        () => setSearchNotice(uiLanguage === 'tr' ? 'Sahne bağlantısı adres çubuğuna yazıldı.' : 'Scene link updated in the address bar.'),
+      )
+    } else {
+      setSearchNotice(uiLanguage === 'tr' ? 'Sahne bağlantısı adres çubuğuna yazıldı.' : 'Scene link updated in the address bar.')
+    }
+  }, [
+    asteroidsVisible,
+    clock,
+    cometsVisible,
+    constellationsVisible,
+    earthObservatoryOpen,
+    focusBody,
+    lagrangeVisible,
+    missionTimelineOpen,
+    nasaDataOpen,
+    planetaryOrbitsVisible,
+    probesVisible,
+    selectedNorad,
+    skywatchOpen,
+    smallBodiesOpen,
+    theme,
+    transferOpen,
+    uiLanguage,
+  ])
 
   const handleSelectMissionEvent = useCallback((event: MissionEvent) => {
     selectSat(null)
@@ -641,6 +878,7 @@ export default function Home() {
         setSmallBodiesOpen(false)
         setEarthObservatoryOpen(false)
         setSkywatchOpen(false)
+        setTransferOpen(false)
       }
       return next
     })
@@ -726,6 +964,13 @@ export default function Home() {
     }
   }, [handleSelectBody, handleSelectEarthEvent, handleSelectSkywatchEvent, selectSat, uiLanguage])
 
+  // Apply deep-linked simulation clock time and speed once on boot.
+  useEffect(() => {
+    if (initialDeepLink.timeMs !== undefined) clock.setTime(initialDeepLink.timeMs)
+    if (initialDeepLink.speed !== undefined) clock.setSpeed(initialDeepLink.speed)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // ---- engine lifecycle (created once) ----
   useEffect(() => {
     if (!webglOk || !mountRef.current) return
@@ -738,17 +983,32 @@ export default function Home() {
       onFps: (v) => setFps(v),
       onPinSelected: (pin) => setSelectedPin(pin),
       onSelectBody: (body) => {
+        setSelectedProbe(null)
         setFocusBody(body)
         setBodySelectionRevision((current) => current + 1)
         engine.setFocusTarget(body)
         setLayersOpen(false)
         setMobilePlanetInfoOpen(false)
       },
+      onSelectProbe: (probe) => {
+        setSelectedProbe(probe)
+        setBodyInfoOpen(false)
+      },
       onTargetChanged: (body) => setFocusBody(body),
       onTourEnded: () => setIsCinematicTourActive(false),
       orbitProvider,
       footprintProvider,
     })
+    if (initialDeepLink.theme === 'light') engine.setTheme('light')
+    if (initialDeepLink.layers.includes('orbits')) engine.setPlanetaryOrbitsVisible(true)
+    if (initialDeepLink.layers.includes('probes')) engine.setProbesVisible(true)
+    if (initialDeepLink.layers.includes('constellations')) engine.setConstellationsVisible(true)
+    if (initialDeepLink.layers.includes('asteroids')) engine.setAsteroidsVisible(true)
+    if (initialDeepLink.layers.includes('comets')) engine.setCometsVisible(true)
+    if (initialDeepLink.layers.includes('lagrange')) engine.setLagrangeVisible(true)
+    if (initialDeepLink.body && initialDeepLink.body !== 'earth') {
+      engine.setFocusTarget(initialDeepLink.body)
+    }
     engineRef.current = engine
     return () => {
       engine.dispose()
@@ -837,15 +1097,11 @@ export default function Home() {
       }
     }
 
-    // initial deep link ?sat=25544&speed=60
+    // initial deep link ?sat=25544
     if (!urlInitRef.current) {
       urlInitRef.current = true
-      const params = new URLSearchParams(window.location.search)
-      const sp = parseInt(params.get('speed') ?? '', 10)
-      if (DEEP_LINK_SPEEDS.includes(sp)) clock.setSpeed(sp)
-      const p = params.get('sat')
-      if (p) {
-        const idx = map.get(parseInt(p, 10))
+      if (initialDeepLink.sat !== undefined) {
+        const idx = map.get(initialDeepLink.sat)
         if (idx !== undefined) selectSat(idx)
       }
     }
@@ -904,6 +1160,8 @@ export default function Home() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         selectSat(null)
+        setSelectedProbe(null)
+        setTransferOpen(false)
         setLayersOpen(false)
         setMobilePlanetInfoOpen(false)
       }
@@ -1085,6 +1343,8 @@ export default function Home() {
     nasaDataVisible: nasaDataOpen,
     onToggleSkywatch: handleToggleSkywatch,
     skywatchVisible: skywatchOpen,
+    onToggleTransfer: handleToggleTransfer,
+    transferVisible: transferOpen,
   }
 
   if (!webglOk) {
@@ -1275,6 +1535,14 @@ export default function Home() {
         >
           {t('VERİ / YÖNTEM', 'DATA / METHOD')}
         </button>
+        <button
+          type="button"
+          onClick={handleCopyDeepLink}
+          aria-label={t('Sahne bağlantısını kopyala', 'Copy shareable scene link')}
+          className="pointer-events-auto rounded-xl border border-cyan-500/25 bg-[#0a0e17]/85 px-3 py-2 font-mono text-[10px] font-semibold text-cyan-200 backdrop-blur-xl hover:border-cyan-400/50"
+        >
+          🔗 {t('PAYLAŞ', 'SHARE')}
+        </button>
       </div>
 
       {/* Mobile: Tour button just below search */}
@@ -1352,6 +1620,22 @@ export default function Home() {
         />
       </div>
 
+      {eclipseShadowActive && !nasaDataOpen && (
+        <div
+          data-hud-surface
+          className="pointer-events-auto absolute left-1/2 top-[168px] z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/35 bg-[#120e06]/90 px-3 py-1 font-mono text-[9px] text-amber-100 backdrop-blur-xl"
+        >
+          <span>🌑 {t('3B Tutulma Gölgesi Etkin', '3D Eclipse Shadow Active')}</span>
+          <button
+            type="button"
+            onClick={handleClearEclipseShadow}
+            className="rounded border border-amber-400/30 px-1.5 py-0.5 text-[8px] text-amber-200 hover:bg-amber-400/15"
+          >
+            {t('Kapat', 'Hide')}
+          </button>
+        </div>
+      )}
+
       {earthObservatoryOpen && (
         <div className="fixed bottom-[92px] left-3 right-3 z-40 md:absolute md:bottom-7 md:left-auto md:right-7 md:z-40">
           <LazyPanelBoundary language={uiLanguage} label={t('Dünya Gözlemevi', 'Earth Observatory')} onClose={() => setEarthObservatoryOpen(false)}>
@@ -1363,6 +1647,12 @@ export default function Home() {
               onSelectEvent={handleSelectEarthEvent}
               layerVisibility={earthLayerVisibility}
               onToggleLayer={handleToggleEarthLayer}
+              gibsLayer={gibsLayer}
+              gibsDate={gibsDate}
+              gibsLoading={gibsLoading}
+              gibsError={gibsError}
+              onChangeGibsLayer={setGibsLayer}
+              onChangeGibsDate={setGibsDate}
             />
           </LazyPanelBoundary>
         </div>
@@ -1378,6 +1668,15 @@ export default function Home() {
               onRefresh={() => void smallBodies.refresh()}
               onShowApproach={handleShowCloseApproach}
               onFocusBody={handleFocusSmallBody}
+              cadOverlayVisible={cadOverlayVisible}
+              onToggleCadOverlay={() => {
+                setCadOverlayVisible((prev) => {
+                  const next = !prev
+                  if (next) handleSelectBody('earth')
+                  return next
+                })
+              }}
+              onSelectProbe={handleSelectProbeFromPanel}
             />
           </LazyPanelBoundary>
         </div>
@@ -1386,7 +1685,34 @@ export default function Home() {
       {nasaDataOpen && (
         <div className="fixed bottom-[92px] left-3 right-3 z-40 md:absolute md:bottom-7 md:left-auto md:right-7 md:z-40">
           <LazyPanelBoundary language={uiLanguage} label={t('NASA Veri Merkezi', 'NASA Data Hub')} onClose={() => setNasaDataOpen(false)}>
-            <NasaDataPanel language={uiLanguage} onClose={() => setNasaDataOpen(false)} />
+            <NasaDataPanel
+              language={uiLanguage}
+              onClose={() => setNasaDataOpen(false)}
+              fireballsOnGlobe={fireballsOnGlobe}
+              onToggleFireballsOnGlobe={handleToggleFireballsOnGlobe}
+              onSelectFireball={handleSelectFireball}
+              eclipseShadowActive={eclipseShadowActive}
+              onShowEclipseShadow={handleShowEclipseShadow}
+              onClearEclipseShadow={handleClearEclipseShadow}
+            />
+          </LazyPanelBoundary>
+        </div>
+      )}
+
+      {transferOpen && (
+        <div className="fixed bottom-[92px] left-3 right-3 z-40 md:absolute md:bottom-7 md:left-auto md:right-7 md:z-40">
+          <LazyPanelBoundary language={uiLanguage} label={t('Hohmann Transfer Hesaplayıcı', 'Hohmann Transfer Calculator')} onClose={() => setTransferOpen(false)}>
+            <TransferCalculatorPanel
+              clock={clock}
+              from={transferPair.from}
+              to={transferPair.to}
+              arcVisible={transferArcVisible}
+              onChangePair={(from, to) => setTransferPair({ from, to })}
+              onToggleArc={handleToggleTransferArc}
+              onJumpToWindow={handleJumpToTransferWindow}
+              onClose={() => setTransferOpen(false)}
+              language={uiLanguage}
+            />
           </LazyPanelBoundary>
         </div>
       )}
@@ -1500,8 +1826,23 @@ export default function Home() {
         />
       )}
 
+      {/* ============ DEEP-SPACE PROBE INFO CARD ============ */}
+      {selectedProbe && !selSat && (
+        <div className="fixed bottom-[92px] left-3 right-3 z-30 md:bottom-auto md:left-auto md:right-7 md:top-[84px]">
+          <LazyPanelBoundary language={uiLanguage} label={t('Derin uzay sondası', 'Deep space probe')} onClose={() => setSelectedProbe(null)}>
+            <ProbeInfoCard
+              probe={selectedProbe}
+              clock={clock}
+              onFocusProbe={(probeId) => engineRef.current?.focusProbe(probeId)}
+              onClose={() => setSelectedProbe(null)}
+              language={uiLanguage}
+            />
+          </LazyPanelBoundary>
+        </div>
+      )}
+
       {/* ============ PLANET INFO CARD ============ */}
-      {!selSat && !skywatchOpen && (
+      {!selSat && !skywatchOpen && !selectedProbe && (
         <>
           {/* Desktop only: dismissible dock under the search bar */}
           {bodyInfoOpen && (
@@ -1511,7 +1852,7 @@ export default function Home() {
                 language={uiLanguage}
                 clock={clock}
                 observer={skywatchLocation.observer}
-                compact={nasaDataOpen || earthObservatoryOpen || smallBodiesOpen || missionTimelineOpen}
+                compact={nasaDataOpen || earthObservatoryOpen || smallBodiesOpen || missionTimelineOpen || transferOpen}
                 onClose={() => setBodyInfoOpen(false)}
               />
             </div>

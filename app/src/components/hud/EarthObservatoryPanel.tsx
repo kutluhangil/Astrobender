@@ -1,10 +1,13 @@
 import { useState } from 'react'
 import {
   EARTH_DATA_URLS,
+  GIBS_LAYERS,
+  defaultGibsImageryDate,
   type EarthEvent,
   type EarthLayerId,
   type EarthLayerVisibility,
   type FlareSummary,
+  type GibsLayerId,
   type KpOutlook,
 } from '@/lib/earth-observatory'
 import type { EarthObservatoryState } from '@/hooks/useEarthObservatory'
@@ -16,6 +19,12 @@ interface EarthObservatoryPanelProps extends EarthObservatoryState {
   onSelectEvent: (event: EarthEvent) => void
   layerVisibility: EarthLayerVisibility
   onToggleLayer: (source: EarthLayerId) => void
+  gibsLayer?: GibsLayerId | null
+  gibsDate?: string
+  gibsLoading?: boolean
+  gibsError?: string | null
+  onChangeGibsLayer?: (layer: GibsLayerId | null) => void
+  onChangeGibsDate?: (dateIso: string) => void
   language?: UiLanguage
 }
 
@@ -119,10 +128,17 @@ export default function EarthObservatoryPanel({
   onSelectEvent,
   layerVisibility,
   onToggleLayer,
+  gibsLayer = null,
+  gibsDate,
+  gibsLoading = false,
+  gibsError = null,
+  onChangeGibsLayer,
+  onChangeGibsDate,
   language = 'tr',
 }: EarthObservatoryPanelProps) {
   const t = (tr: string, en: string) => pickLanguage(language, tr, en)
-  const [imageryDate, setImageryDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [fallbackDate] = useState(() => defaultGibsImageryDate())
+  const imageryDate = gibsDate ?? fallbackDate
   const worldviewUrl = `${EARTH_DATA_URLS.worldview}&t=${imageryDate}`
   return (
     <section
@@ -298,13 +314,56 @@ export default function EarthObservatoryPanel({
             <span className="mt-1 block text-[7px] text-slate-500">{t('Katman/API kaynağı', 'Layer/API source')}</span>
           </a>
         </div>
+        {onChangeGibsLayer && (
+          <div className="rounded-xl border border-sky-400/20 bg-sky-400/[0.04] p-2.5">
+            <div className="flex items-center justify-between font-mono text-[8.5px] uppercase tracking-[0.14em] text-sky-200/85">
+              <span>{t('3B NASA GIBS Uydu Katmanı', '3D NASA GIBS Satellite Layer')}</span>
+              {gibsLoading && <span className="text-[7.5px] text-sky-300">{t('yükleniyor…', 'loading…')}</span>}
+            </div>
+            <div className="mt-1.5 grid grid-cols-2 gap-1 font-mono text-[8px]">
+              <button
+                type="button"
+                aria-pressed={gibsLayer === null}
+                onClick={() => onChangeGibsLayer(null)}
+                className={`rounded-md border px-2 py-1 transition-colors ${
+                  gibsLayer === null
+                    ? 'border-sky-300/45 bg-sky-400/15 text-sky-100'
+                    : 'border-white/10 bg-white/[0.03] text-slate-400'
+                }`}
+              >
+                {t('Kapalı', 'Off')}
+              </button>
+              {(['clouds', 'thermal', 'true-color'] as const).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={gibsLayer === id}
+                  onClick={() => onChangeGibsLayer(gibsLayer === id ? null : id)}
+                  className={`rounded-md border px-2 py-1 transition-colors ${
+                    gibsLayer === id
+                      ? 'border-sky-300/55 bg-sky-400/20 text-sky-100'
+                      : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {language === 'tr' ? GIBS_LAYERS[id].labelTr : GIBS_LAYERS[id].labelEn}
+                </button>
+              ))}
+            </div>
+            {gibsError && (
+              <p role="alert" className="mt-1.5 font-mono text-[8px] text-amber-200">
+                {gibsError}
+              </p>
+            )}
+          </div>
+        )}
+
         <label className="block rounded-lg border border-sky-400/15 bg-sky-400/[0.03] px-2.5 py-2 font-mono text-[8px] text-slate-400">
           {t('NASA günlük görüntü tarihi', 'NASA daily imagery date')}
           <input
             type="date"
             value={imageryDate}
             max={new Date().toISOString().slice(0, 10)}
-            onChange={(event) => setImageryDate(event.currentTarget.value)}
+            onChange={(event) => onChangeGibsDate?.(event.currentTarget.value)}
             className="mt-1 block w-full rounded border border-white/10 bg-black/25 px-2 py-1 text-[9px] text-sky-100"
           />
         </label>

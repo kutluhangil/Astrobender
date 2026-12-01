@@ -16,6 +16,9 @@ const SPEED_OF_LIGHT_KM_S = 299_792.458
  */
 export const SUN_SCENE_RADIUS = 2.5
 
+/** Moon sphere radius in Earth radii, matching globe-engine.ts. */
+export const MOON_SCENE_RADIUS = 0.2727
+
 /** Scene units the compression curve places one astronomical unit at. */
 export const SCENE_UNITS_AT_ONE_AU = compressDistanceAu(1)
 
@@ -127,6 +130,8 @@ export function getLiveDistances(bodyId: CelestialBodyId, timeMs: number): LiveD
   }
 }
 
+export type SizeScaleStatus = 'true' | 'shrunk' | 'enlarged'
+
 export interface SizeHonesty {
   /** Catalogued radius in Earth radii. */
   trueRadius: number
@@ -134,13 +139,30 @@ export interface SizeHonesty {
   drawnRadius: number
   /** drawnRadius / trueRadius; 1 means the body is drawn at true size. */
   ratio: number
+  /** Whether the sphere is drawn at true scale, shrunk (Sun), or enlarged (tiny irregular moons). */
+  status: SizeScaleStatus
 }
+
+const TRUE_SIZE_TOLERANCE = 0.05
 
 /** How the drawn sphere compares with the catalogued radius; null when no sphere is defined. */
 export function getSizeHonesty(bodyId: CelestialBodyId): SizeHonesty | null {
   const drawnRadius =
-    bodyId === 'sun' ? SUN_SCENE_RADIUS : bodyId === 'earth' ? 1 : findPlanetDef(bodyId)?.radius
+    bodyId === 'sun'
+      ? SUN_SCENE_RADIUS
+      : bodyId === 'earth'
+        ? 1
+        : bodyId === 'moon'
+          ? MOON_SCENE_RADIUS
+          : findPlanetDef(bodyId)?.radius
   if (drawnRadius === undefined) return null
   const trueRadius = bodyRadiusKm(bodyId) / EARTH_RADIUS_KM
-  return { trueRadius, drawnRadius, ratio: drawnRadius / trueRadius }
+  const ratio = drawnRadius / trueRadius
+  const status: SizeScaleStatus =
+    Math.abs(ratio - 1) < TRUE_SIZE_TOLERANCE
+      ? 'true'
+      : ratio < 1
+        ? 'shrunk'
+        : 'enlarged'
+  return { trueRadius, drawnRadius, ratio, status }
 }

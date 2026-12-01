@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { Body, GeoVector } from 'astronomy-engine'
 import { parseOmmCsv } from '../src/lib/omm.ts'
-import { compassPoint, isSunlit, predictPasses } from '../src/lib/satellite-passes.ts'
+import { compassPoint, isSunlit, predictPasses, samplePassSkyTrack } from '../src/lib/satellite-passes.ts'
 
 const ISS = parseOmmCsv(readFileSync(new URL('../public/data/gp-active.csv', import.meta.url), 'utf8'))
   .records.find((record) => record.norad === 25544)
@@ -48,4 +48,19 @@ test('pass prediction rejects impossible observers and windows', () => {
   assert.throws(() => predictPasses(ISS, { latitude: 0, longitude: 0 }, { start: new Date(), hours: 0 }), /positive/)
   assert.equal(compassPoint(0, 'tr'), 'K')
   assert.equal(compassPoint(202.5, 'en'), 'SSW')
+})
+
+test('sky-plot sampling returns ordered azimuth/elevation samples along a pass', () => {
+  assert.ok(ISS)
+  const observer = { latitude: 41.0082, longitude: 28.9784 }
+  const passes = predictPasses(ISS, observer, { start: new Date(ISS.epochMs), hours: 24 })
+  assert.ok(passes.length > 0)
+  const track = samplePassSkyTrack(ISS, observer, passes[0], 15)
+  assert.ok(track.length >= 3, `expected >= 3 sky samples, got ${track.length}`)
+  for (let i = 0; i < track.length; i++) {
+    assert.ok(track[i].azimuthDeg >= 0 && track[i].azimuthDeg <= 360)
+    assert.ok(track[i].elevationDeg >= 0 && track[i].elevationDeg <= 90)
+    if (i > 0) assert.ok(track[i].atMs > track[i - 1].atMs)
+  }
+  assert.throws(() => samplePassSkyTrack(ISS, observer, passes[0], 0), /positive/)
 })

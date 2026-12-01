@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  GIBS_LAYERS,
+  buildGibsSnapshotUrl,
+  defaultGibsImageryDate,
   geomagneticScale,
   parseEonetEvents,
   parseEarthObservatoryCache,
@@ -153,4 +156,19 @@ test('Earth Observatory cache round-trips space weather and rejects a corrupt Kp
     () => parseEarthObservatoryCache(JSON.stringify({ version: 1, sources: { kp: { fetchedAt: 1, data: { current: null } } } })),
     /invalid Kp data/,
   )
+})
+
+test('NASA GIBS snapshot URLs use the Worldview endpoint, EPSG:4326, and validate ISO dates', () => {
+  const defaultDate = defaultGibsImageryDate(Date.UTC(2026, 10, 28))
+  assert.equal(defaultDate, '2026-11-26')
+
+  for (const id of Object.keys(GIBS_LAYERS) as Array<keyof typeof GIBS_LAYERS>) {
+    const url = buildGibsSnapshotUrl(id, '2026-11-26')
+    assert.match(url, /^https:\/\/wvs\.earthdata\.nasa\.gov\/api\/v1\/snapshot\?/)
+    assert.match(url, /CRS=EPSG%3A4326/)
+    assert.match(url, /TIME=2026-11-26/)
+    assert.ok(url.includes(encodeURIComponent(GIBS_LAYERS[id].layerName)))
+  }
+
+  assert.throws(() => buildGibsSnapshotUrl('clouds', '2026/11/26'), /Invalid NASA GIBS imagery date/)
 })

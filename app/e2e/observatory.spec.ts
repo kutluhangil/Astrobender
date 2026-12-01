@@ -131,7 +131,7 @@ test('comet layer draws sourced eccentric orbits and states its ephemeris drift'
   await expect(panel.getByText('1P/Halley')).toBeVisible()
   await expect(panel.getByText('12P/Pons-Brooks')).toBeVisible()
   await expect(panel.getByText('2P/Encke')).toBeVisible()
-  await expect(panel.getByText(/JPL Horizons'tan 0\.276 AU sapıyor/)).toBeVisible()
+  await expect(panel.getByText(/JPL Horizons'tan 0\.185 AU sapıyor/)).toBeVisible()
 })
 
 test('Lagrange layer discloses its exaggerated collinear points and schematic camps', async ({ page }) => {
@@ -430,4 +430,21 @@ test('NASA Data Hub shows live feeds, eclipse table and surfaces a failing feed 
   )
   await hub.getByRole('button', { name: 'NASA Veri Merkezini kapat' }).click()
   await expect(hub).toHaveCount(0)
+})
+
+test('deep link hydrates body and Hohmann transfer calculator and discloses enlarged small moons', async ({ page }) => {
+  await page.goto('/?body=mars&layers=transfer&lang=tr')
+  await expect(page.locator('canvas')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Mars (Mars)' })).toBeVisible()
+  const transfer = page.getByRole('region', { name: 'Gezegenler Arası Transfer ve Mesafe' })
+  await expect(transfer).toBeVisible()
+  await expect(transfer.getByText(/AU/)).toBeVisible()
+  await expect(transfer.getByText(/km\/s/).first()).toBeVisible()
+  await transfer.getByRole('button', { name: 'Transfer hesaplayıcıyı kapat' }).click()
+  await expect(transfer).toHaveCount(0)
+
+  await page.getByRole('button', { name: /Mars.*uydu seçeneği/ }).hover()
+  await page.getByRole('button', { name: 'Phobos uydusunu seç' }).click()
+  await expect(page.getByRole('heading', { name: 'Phobos (Phobos)' })).toBeVisible()
+  await expect(page.getByText(/Görünürlük için.*büyütülmüş/).first()).toBeVisible()
 })

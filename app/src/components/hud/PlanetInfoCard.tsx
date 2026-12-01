@@ -266,7 +266,41 @@ function LiveDistanceStrip({
           'Distances between planets are compressed in the scene; it is not to scale.',
         )}
       </p>
+      <SizeScaleBanner bodyId={bodyId} language={language} />
     </div>
+  )
+}
+
+/**
+ * Surfaces an unmistakable notice whenever a body's sphere is not drawn at true
+ * relative radius (the shrunk Sun and the six enlarged tiny moons).
+ */
+function SizeScaleBanner({ bodyId, language }: { bodyId: CelestialBodyId; language: UiLanguage }) {
+  const size = getSizeHonesty(bodyId)
+  if (!size || size.status === 'true') return null
+  const t = (tr: string, en: string) => pickLanguage(language, tr, en)
+  const locale = language === 'tr' ? 'tr-TR' : 'en-US'
+  if (size.status === 'enlarged') {
+    const factor = new Intl.NumberFormat(locale, {
+      maximumFractionDigits: size.ratio >= 10 ? 1 : 2,
+    }).format(size.ratio)
+    return (
+      <p className="mt-1 rounded border border-amber-400/25 bg-amber-400/8 px-1.5 py-1 text-[8.5px] leading-snug text-amber-100">
+        {t(
+          `Görünürlük için bu küçük uydu gerçek yarıçapının ${factor}× büyütülmüş hâliyle çiziliyor.`,
+          `For visibility, this small moon is drawn enlarged ${factor}× over its true radius.`,
+        )}
+      </p>
+    )
+  }
+  const percent = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(size.ratio * 100)
+  return (
+    <p className="mt-1 rounded border border-amber-400/25 bg-amber-400/8 px-1.5 py-1 text-[8.5px] leading-snug text-amber-100">
+      {t(
+        `Sahnede gerçek yarıçapının %${percent}'i ile küçültülerek çiziliyor.`,
+        `Drawn shrunk to ${percent}% of its true radius in the scene.`,
+      )}
+    </p>
   )
 }
 
@@ -345,18 +379,36 @@ function SizeNote({ bodyId, language }: { bodyId: CelestialBodyId; language: UiL
   const size = getSizeHonesty(bodyId)
   if (!size) return null
   const t = (tr: string, en: string) => pickLanguage(language, tr, en)
-  const exact = Math.abs(size.ratio - 1) < 0.05
-  const percent = new Intl.NumberFormat(language === 'tr' ? 'tr-TR' : 'en-US', {
+  const locale = language === 'tr' ? 'tr-TR' : 'en-US'
+  if (size.status === 'true') {
+    return (
+      <p className="mt-1.5 text-[9px] leading-relaxed text-slate-400">
+        {t('Boyut: gerçek yarıçapla çiziliyor.', 'Size: drawn at its true radius.')}
+      </p>
+    )
+  }
+  if (size.status === 'enlarged') {
+    const factor = new Intl.NumberFormat(locale, {
+      maximumFractionDigits: size.ratio >= 10 ? 1 : 2,
+    }).format(size.ratio)
+    return (
+      <p className="mt-1.5 text-[9px] leading-relaxed text-amber-200/90">
+        {t(
+          `Boyut: görünürlük için gerçek yarıçapının ${factor}× büyütülmüş hâliyle çiziliyor.`,
+          `Size: drawn enlarged ${factor}× over its true radius for visibility.`,
+        )}
+      </p>
+    )
+  }
+  const percent = new Intl.NumberFormat(locale, {
     maximumFractionDigits: size.ratio < 0.1 || size.ratio > 10 ? 2 : 1,
   }).format(size.ratio * 100)
   return (
-    <p className="mt-1.5 text-[9px] leading-relaxed text-slate-400">
-      {exact
-        ? t('Boyut: gerçek yarıçapla çiziliyor.', 'Size: drawn at its true radius.')
-        : t(
-            `Boyut: gerçek yarıçapın %${percent}'i ile çiziliyor.`,
-            `Size: drawn at ${percent}% of its true radius.`,
-          )}
+    <p className="mt-1.5 text-[9px] leading-relaxed text-amber-200/90">
+      {t(
+        `Boyut: gerçek yarıçapın %${percent}'i ile küçültülerek çiziliyor.`,
+        `Size: drawn shrunk to ${percent}% of its true radius.`,
+      )}
     </p>
   )
 }

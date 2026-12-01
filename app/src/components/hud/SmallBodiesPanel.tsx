@@ -16,7 +16,7 @@ import {
   getProbeCoverage,
   getProbeHeliocentricAu,
 } from '@/lib/probe-ephemeris'
-import { DEEP_SPACE_PROBES } from '@/lib/probes'
+import { DEEP_SPACE_PROBES, type DeepSpaceProbe } from '@/lib/probes'
 import { pickLanguage, type UiLanguage } from '@/lib/ui-language'
 
 interface SmallBodiesPanelProps {
@@ -28,6 +28,9 @@ interface SmallBodiesPanelProps {
   onRefresh: () => void
   onShowApproach: (highlight: CloseApproachHighlight) => void
   onFocusBody: (bodyId: CelestialBodyId) => void
+  cadOverlayVisible?: boolean
+  onToggleCadOverlay?: () => void
+  onSelectProbe?: (probe: DeepSpaceProbe) => void
   language?: UiLanguage
 }
 
@@ -58,6 +61,9 @@ export default function SmallBodiesPanel({
   onRefresh,
   onShowApproach,
   onFocusBody,
+  cadOverlayVisible = false,
+  onToggleCadOverlay,
+  onSelectProbe,
   language = 'tr',
 }: SmallBodiesPanelProps) {
   const [tab, setTab] = useState<PanelTab>('approaches')
@@ -130,6 +136,22 @@ export default function SmallBodiesPanel({
       <div className="max-h-[44vh] overflow-y-auto p-3 scrollbar-thin scrollbar-thumb-white/10">
         {tab === 'approaches' && (
           <div className="space-y-1.5">
+            {onToggleCadOverlay && upcoming.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={cadOverlayVisible}
+                onClick={onToggleCadOverlay}
+                className={`w-full rounded-lg border px-2.5 py-1.5 font-mono text-[8.5px] font-semibold transition-colors ${
+                  cadOverlayVisible
+                    ? 'border-amber-400/55 bg-amber-400/20 text-amber-100'
+                    : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
+                }`}
+              >
+                {cadOverlayVisible
+                  ? t('3B 1 LD yaklaşma katmanını gizle', 'Hide 3D 1 LD approach layer')
+                  : t('3B 1 LD yaklaşma katmanını göster', 'Show 3D 1 LD approach layer')}
+              </button>
+            )}
             {status === 'loading' && (
               <p className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 font-mono text-[9px] text-amber-100">
                 {t('JPL yakın geçiş verileri alınıyor…', 'Loading JPL close-approach data…')}
@@ -330,14 +352,25 @@ export default function SmallBodiesPanel({
                         : '—'}
                     </span>
                   </div>
-                  <a
-                    href={probe.sourceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-1.5 inline-flex font-mono text-[8px] uppercase tracking-[0.14em] text-cyan-300/85 hover:text-cyan-200"
-                  >
-                    {t('NASA görev sayfası', 'NASA mission page')} ↗
-                  </a>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                    {onSelectProbe && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectProbe(probe)}
+                        className="font-mono text-[8px] uppercase tracking-[0.14em] text-sky-200 hover:text-sky-100"
+                      >
+                        {t("3B'de izle →", 'Track in 3D →')}
+                      </button>
+                    )}
+                    <a
+                      href={probe.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex font-mono text-[8px] uppercase tracking-[0.14em] text-cyan-300/85 hover:text-cyan-200"
+                    >
+                      {t('NASA görev sayfası', 'NASA mission page')} ↗
+                    </a>
+                  </div>
                 </div>
               )
             })}

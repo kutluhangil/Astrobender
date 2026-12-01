@@ -40,6 +40,8 @@ interface LayerPanelProps {
   nasaDataVisible?: boolean
   onToggleSkywatch?: () => void
   skywatchVisible?: boolean
+  onToggleTransfer?: () => void
+  transferVisible?: boolean
   language?: UiLanguage
 }
 
@@ -72,6 +74,8 @@ export default function LayerPanel({
   nasaDataVisible = false,
   onToggleSkywatch,
   skywatchVisible = false,
+  onToggleTransfer,
+  transferVisible = false,
   language = 'tr',
 }: LayerPanelProps) {
   const t = (tr: string, en: string) => pickLanguage(language, tr, en)
@@ -191,6 +195,14 @@ export default function LayerPanel({
             }`}
           >
             🌠 {t('Gökyüzü Takvimi', 'Skywatch')}
+          </button>
+          <button
+            onClick={onToggleTransfer}
+            className={`py-1 rounded border transition-all ${
+              transferVisible ? 'border-cyan-400/55 bg-cyan-400/20 text-cyan-100 font-semibold shadow-[0_0_8px_rgba(34,211,238,0.25)]' : 'border-white/5 bg-white/5 text-white/60'
+            }`}
+          >
+            🚀 {t('Transfer & Mesafe', 'Transfer & Range')}
           </button>
         </div>
         {lagrangeVisible && (

@@ -229,3 +229,60 @@ export function compassPoint(azimuthDeg: number, language: 'tr' | 'en'): string 
   const index = Math.round((((azimuthDeg % 360) + 360) % 360) / 22.5) % 16
   return (language === 'tr' ? COMPASS_TR : COMPASS_EN)[index]
 }
+
+export interface SkyTrackSample {
+  atMs: number
+  azimuthDeg: number
+  elevationDeg: number
+  visible: boolean
+}
+
+/**
+ * Samples azimuth and elevation along one pass for polar sky-plot rendering.
+ * Visible samples mark the portion where the satellite is sunlit above a dark sky.
+ */
+export function samplePassSkyTrack(
+  elements: OmmElements,
+  observer: PassObserver,
+  pass: SatellitePass,
+  stepSeconds = 10,
+): SkyTrackSample[] {
+  if (!(stepSeconds > 0)) throw new Error(`Sky track step must be positive: ${stepSeconds}`)
+  const record = satrecFromElements(elements)
+  if (record.error !== satellite.SatRecError.None) {
+    throw new Error(`SGP4 could not initialise NORAD ${elements.norad} (${elements.name}): error ${record.error}`)
+  }
+  const observerGd: satellite.GeodeticLocation = {
+    latitude: satellite.degreesToRadians(observer.latitude),
+    longitude: satellite.degreesToRadians(observer.longitude),
+    height: (observer.heightM ?? 0) / 1000,
+  }
+  const startMs = pass.rise.at.getTime()
+  const endMs = pass.set.at.getTime()
+  const visStart = pass.visibleFrom?.getTime() ?? Number.POSITIVE_INFINITY
+  const visEnd = pass.visibleTo?.getTime() ?? Number.NEGATIVE_INFINITY
+  const stepMs = stepSeconds * 1000
+  const samples: SkyTrackSample[] = []
+  for (let ms = startMs; ms <= endMs; ms += stepMs) {
+    const angles = lookAngles(record, observerGd, new Date(ms))
+    if (!angles) continue
+    samples.push({
+      atMs: ms,
+      azimuthDeg: angles.azimuthDeg,
+      elevationDeg: Math.max(0, angles.elevationDeg),
+      visible: ms >= visStart && ms <= visEnd,
+    })
+  }
+  if (samples.length === 0 || samples[samples.length - 1].atMs < endMs) {
+    const endAngles = lookAngles(record, observerGd, new Date(endMs))
+    if (endAngles) {
+      samples.push({
+        atMs: endMs,
+        azimuthDeg: endAngles.azimuthDeg,
+        elevationDeg: Math.max(0, endAngles.elevationDeg),
+        visible: endMs >= visStart && endMs <= visEnd,
+      })
+    }
+  }
+  return samples
+}

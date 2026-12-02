@@ -100,8 +100,8 @@ const FEEDS: Record<string, FeedDefinition> = {
   },
   apod: {
     label: 'NASA APOD',
-    maxAgeSeconds: 3600,
-    timeoutMs: 25_000,
+    maxAgeSeconds: 14_400,
+    timeoutMs: 12_000,
     url: () => apodUrl(),
     // APOD occasionally returns HTTP 500 before the current UTC day's entry is
     // published; fall back once to the previous UTC day so the tab stays live.

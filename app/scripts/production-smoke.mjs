@@ -33,16 +33,42 @@ if (payload.status === 'degraded') {
   console.warn(`Upstream degradation reported by ${baseUrl}/api/health: ${JSON.stringify(payload.upstreams)}`)
 }
 
-const gp = await request('/api/tle?feed=active', 'text/csv')
-const gpText = await gp.text()
-const [header, ...rows] = gpText.trim().split('\n')
-for (const column of ['OBJECT_NAME', 'NORAD_CAT_ID', 'EPOCH', 'MEAN_MOTION', 'BSTAR']) {
-  if (!header.split(',').includes(column)) {
-    throw new Error(`${baseUrl}/api/tle?feed=active returned an OMM CSV header without ${column}: ${header.slice(0, 180)}`)
+const strictCelestrak = process.env.STRICT_CELESTRAK === '1'
+const celestrakDown = payload.upstreams?.celestrak?.state === 'down'
+
+function verifyGpCsv(sourceLabel, gpText) {
+  const [header, ...rows] = gpText.trim().split('\n')
+  for (const column of ['OBJECT_NAME', 'NORAD_CAT_ID', 'EPOCH', 'MEAN_MOTION', 'BSTAR']) {
+    if (!header.split(',').includes(column)) {
+      throw new Error(`${sourceLabel} returned an OMM CSV header without ${column}: ${header.slice(0, 180)}`)
+    }
   }
+  if (rows.length < 1000) {
+    throw new Error(`${sourceLabel} returned only ${rows.length} element sets`)
+  }
+  return rows.length
 }
-if (rows.length < 1000) {
-  throw new Error(`${baseUrl}/api/tle?feed=active returned only ${rows.length} element sets`)
+
+let gpCount = 0
+let gpSource = 'live GP proxy'
+const gpLiveUrl = `${baseUrl}/api/tle?feed=active`
+const gpLive = await fetch(gpLiveUrl, {
+  redirect: 'manual',
+  signal: AbortSignal.timeout(timeoutMs),
+})
+if (gpLive.ok && (gpLive.headers.get('content-type') ?? '').includes('text/csv')) {
+  gpCount = verifyGpCsv(gpLiveUrl, await gpLive.text())
+} else if (!strictCelestrak && celestrakDown && (gpLive.status === 502 || gpLive.status === 504)) {
+  console.warn(
+    `Live CelesTrak proxy degraded (HTTP ${gpLive.status}); verifying bundled GP snapshot fallback instead.`,
+  )
+  const fallback = await request('/data/gp-active.csv', 'text/csv')
+  gpCount = verifyGpCsv(`${baseUrl}/data/gp-active.csv`, await fallback.text())
+  gpSource = 'bundled GP snapshot fallback'
+} else {
+  throw new Error(
+    `${gpLiveUrl} returned HTTP ${gpLive.status} (${gpLive.headers.get('content-type') ?? 'missing content-type'})`,
+  )
 }
 
 const cad = await request('/api/jpl-cad', 'application/json')
@@ -58,5 +84,5 @@ if (!Array.isArray(nasaPayload) || !Number.isFinite(Number(nasaPayload[0]?.confi
 }
 
 console.log(
-  `Production smoke passed for ${baseUrl}: app shell, health, GP proxy (${rows.length} element sets), JPL CAD, and NASA feed are available.`,
+  `Production smoke passed for ${baseUrl}: app shell, health, ${gpSource} (${gpCount} element sets), JPL CAD, and NASA feed are available.`,
 )

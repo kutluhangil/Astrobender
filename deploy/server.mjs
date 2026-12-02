@@ -114,6 +114,7 @@ function isCompressibleContentType(contentType) {
 }
 
 function sendPayload(req, res, statusCode, headers, bodyBuffer) {
+  if (res.writableEnded || res.destroyed) return
   applySecurityHeaders(res)
   for (const [key, value] of Object.entries(headers)) {
     res.setHeader(key, value)
@@ -515,7 +516,9 @@ export function createAstrobenderServer({
     )
   })
 
-  server.requestTimeout = 35_000
+  // Keep requestTimeout above the worst-case two-attempt upstream fetch (2×12 s)
+  // so slow upstreams return a clean JSON 504 instead of dropping the socket.
+  server.requestTimeout = 45_000
   server.headersTimeout = 10_000
   server.keepAliveTimeout = 65_000
 

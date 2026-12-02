@@ -118,3 +118,33 @@ test('production server caches API responses and enforces per-IP rate limits', a
     rmSync(tempDist, { recursive: true, force: true })
   }
 })
+
+test('production server forwards JSON 504 cleanly on uncached upstream timeouts', async () => {
+  const tempDist = mkdtempSync(path.join(tmpdir(), 'astrobender-dist-'))
+  try {
+    writeFileSync(path.join(tempDist, 'index.html'), '<!doctype html><div id="root"></div>')
+    const timeoutHandler = async (
+      _req: { method?: string; url?: string },
+      res: {
+        setHeader(name: string, value: string): void
+        status(code: number): unknown
+        json(body: unknown): void
+      },
+    ) => {
+      res.status(504)
+      res.json({ error: 'NASA APOD request failed after 12000 ms: timeout' })
+    }
+
+    await withServer(
+      { distDir: tempDist, apiHandlers: { '/api/nasa-feed': timeoutHandler } },
+      async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/api/nasa-feed?feed=apod`)
+        assert.equal(res.status, 504)
+        assert.equal(res.headers.get('x-cache'), 'MISS')
+        assert.match((await res.json()).error, /12000 ms/)
+      },
+    )
+  } finally {
+    rmSync(tempDist, { recursive: true, force: true })
+  }
+})

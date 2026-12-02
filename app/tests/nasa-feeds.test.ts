@@ -213,6 +213,7 @@ test('nasa-feed APOD falls back once to yesterday on 5xx and exoplanets-recent q
     const apod = createResponse()
     await handler({ method: 'GET', url: '/api/nasa-feed?feed=apod' }, apod.response)
     assert.equal(apod.result().statusCode, 200)
+    assert.match(apod.result().headers.get('Cache-Control') ?? '', /s-maxage=14400/)
     assert.equal(requested.length, 2)
     assert.match(requested[1], /&date=\d{4}-\d{2}-\d{2}$/)
 

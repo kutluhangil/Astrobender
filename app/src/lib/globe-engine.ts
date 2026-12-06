@@ -18,7 +18,6 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import {
   PLANETS,
-  RING_BAND_MIN_WIDTH_RATIO,
   type CelestialBodyId,
   type PlanetDef,
 } from './planets'
@@ -51,6 +50,15 @@ import { DEEP_SPACE_PROBES, type DeepSpaceProbe } from './probes'
 import { CONSTELLATIONS } from './constellations'
 import { buildStarFieldBuffers } from './star-catalog'
 import { buildDeepFieldStarBuffers } from './deep-field-stars'
+import { createJupiterRing, type JupiterRingRuntime } from './jupiter-ring'
+import { createSunEffects, type SunEffectsRuntime } from './sun-effects'
+import { createSpacecraftModel } from './spacecraft-models'
+import {
+  createSaturnRing,
+  createShadowedBandRing,
+  type SaturnRingRuntime,
+  type ShadowedBandRingRuntime,
+} from './saturn-ring'
 import {
   estimateTextureBytes,
   textureLodAction,
@@ -177,6 +185,10 @@ interface PlanetRuntime {
   atmo?: THREE.Mesh
   orbitLine?: THREE.Line
   ring?: THREE.Mesh | THREE.Group
+  jupiterRing?: JupiterRingRuntime
+  saturnRing?: SaturnRingRuntime
+  bandRing?: ShadowedBandRingRuntime
+  extraCloudsMat?: THREE.ShaderMaterial
   minorMoonPoints?: THREE.Points
   moons: PlanetRuntime[]
   ensureLoaded?: () => void
@@ -316,6 +328,8 @@ uniform sampler2D uDay;
 uniform sampler2D uNight;
 uniform sampler2D uSpec;
 uniform sampler2D uBump;
+uniform sampler2D uCloudsTex;
+uniform float uCloudOffset;
 uniform vec3 uSunDir;
 uniform float uTime;
 varying vec2 vUv;
@@ -339,25 +353,32 @@ void main() {
   float luma = dot(dayT, vec3(0.299, 0.587, 0.114));
   dayT = clamp(mix(vec3(luma), dayT, 1.25), 0.0, 1.0);
   vec3 nightT = texture2D(uNight, vUv).rgb * 1.15;
-  
+
+  // Soft cloud shadows projected onto land and oceans
+  vec2 shadowUv = vec2(fract(vUv.x - uCloudOffset + 0.0022), clamp(vUv.y + 0.0012, 0.0, 1.0));
+  float cloudDensity = texture2D(uCloudsTex, shadowUv).r;
+  float cloudShadow = 1.0 - smoothstep(0.18, 0.85, cloudDensity) * 0.34 * dayMix;
+
   float lit = clamp(sd * 1.1, 0.0, 1.0);
-  vec3 col = dayT * lit * 0.78 + dayT * 0.02;
+  vec3 col = dayT * lit * 0.78 * cloudShadow + dayT * 0.02;
   col += nightT * (1.0 - dayMix) * 0.85;
 
   // Specular Ocean Sun Reflection
   float specMask = texture2D(uSpec, vUv).r;
   vec3 v = normalize(cameraPosition - vPosW);
   vec3 h = normalize(uSunDir + v);
-  float specAmount = pow(max(dot(n, h), 0.0), 32.0) * specMask * dayMix;
+  float specAmount = pow(max(dot(n, h), 0.0), 42.0) * specMask * dayMix * cloudShadow;
   float controlledSpec = min(specAmount, 0.35);
-  vec3 sunSpecColor = vec3(1.0, 0.95, 0.85) * controlledSpec * 0.45;
+  vec3 sunSpecColor = vec3(1.0, 0.95, 0.85) * controlledSpec * 0.48;
   col += sunSpecColor;
 
-  // Atmosphere Rim
+  // Rayleigh sunset twilight along terminator + atmosphere rim
   float rim = pow(1.0 - max(dot(n, v), 0.0), 3.5);
+  float twilight = exp(-pow((sd - 0.025) / 0.13, 2.0));
+  col += vec3(0.95, 0.42, 0.15) * twilight * 0.22 * (0.4 + 0.6 * rim);
   col += vec3(0.20, 0.40, 0.72) * rim * (0.15 + 0.85 * dayMix) * 0.4;
 
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(min(col, vec3(0.94)), 1.0);
 }
 `
 
@@ -365,8 +386,10 @@ const ATMO_VERT = /* glsl */ `
   #include <common>
   #include <logdepthbuf_pars_vertex>
 varying vec3 vN;
+varying vec3 vWorldN;
 void main() {
   vN = normalize(normalMatrix * normal);
+  vWorldN = normalize(mat3(modelMatrix) * normal);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   #include <logdepthbuf_vertex>
 }
@@ -374,11 +397,17 @@ void main() {
 
 const ATMO_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
+uniform vec3 uSunDir;
 varying vec3 vN;
+varying vec3 vWorldN;
 void main() {
 #include <logdepthbuf_fragment>
   float intensity = pow(max(0.60 - dot(normalize(vN), vec3(0.0, 0.0, 1.0)), 0.0), 4.5);
-  gl_FragColor = vec4(0.35, 0.65, 1.15, 1.0) * intensity * 1.1;
+  float sunDot = dot(normalize(vWorldN), uSunDir);
+  float sunSide = smoothstep(-0.28, 0.45, sunDot);
+  float twilight = exp(-pow((sunDot - 0.02) / 0.18, 2.0));
+  vec3 atmoCol = mix(vec3(0.35, 0.65, 1.15), vec3(0.95, 0.48, 0.22), twilight * 0.45);
+  gl_FragColor = vec4(atmoCol, 1.0) * intensity * (0.12 + 0.98 * sunSide);
 }
 `
 
@@ -414,12 +443,14 @@ void main() {
   
   if (cloudDensity < 0.05) discard;
 
+  float twilight = exp(-pow((sd - 0.01) / 0.13, 2.0));
   vec3 cloudDay = vec3(0.96, 0.98, 1.0) * (0.35 + 0.65 * clamp(sd, 0.0, 1.0));
+  cloudDay += vec3(0.95, 0.45, 0.18) * twilight * 0.28;
   vec3 cloudNight = vec3(0.04, 0.06, 0.12);
   vec3 col = mix(cloudNight, cloudDay, dayMix);
 
   float alpha = smoothstep(0.05, 0.85, cloudDensity) * 0.78;
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(min(col, vec3(0.94)), alpha);
 }
 `
 
@@ -715,12 +746,19 @@ export class GlobeEngine {
   private bloom: UnrealBloomPass
   private earth: THREE.Mesh
   private earthMat: THREE.ShaderMaterial
+  private earthAtmoMat: THREE.ShaderMaterial
   private clouds: THREE.Mesh
   private cloudsMat: THREE.ShaderMaterial
   private pinMarker: THREE.Sprite
   private sun: THREE.Mesh
   private sunMat: THREE.ShaderMaterial
   private sunCorona: THREE.Mesh
+  private sunEffects: SunEffectsRuntime
+  private sunOccluders = [
+    { center: new THREE.Vector3(), radius: 1 },
+    { center: new THREE.Vector3(), radius: MOON_RADIUS },
+    { center: new THREE.Vector3(), radius: 0 },
+  ]
   private signalCone: THREE.Mesh
   private moon: THREE.Mesh
   private moonMat: THREE.ShaderMaterial
@@ -895,6 +933,8 @@ export class GlobeEngine {
         uNight: { value: nightTex },
         uSpec: { value: specTex },
         uBump: { value: bumpTex },
+        uCloudsTex: { value: dayTex },
+        uCloudOffset: { value: 0 },
         uSunDir: { value: new THREE.Vector3(1, 0, 0) },
         uTime: { value: 0 },
       },
@@ -1021,6 +1061,7 @@ export class GlobeEngine {
     // --- Cloud Layer — 96×96 sphere (vs old 256×256 = 86% fewer vertices, no visible diff) ---
     const cloudsTex = loader.load(`${import.meta.env.BASE_URL}textures/earth-clouds-4k.webp`)
     cloudsTex.colorSpace = THREE.SRGBColorSpace
+    cloudsTex.wrapS = THREE.RepeatWrapping
     cloudsTex.anisotropy = 8  // 8 is imperceptible vs 16 on clouds; saves GPU bandwidth
     const cloudGeo = new THREE.SphereGeometry(1.015, 96, 96)
     cloudGeo.rotateX(Math.PI / 2)
@@ -1038,17 +1079,24 @@ export class GlobeEngine {
     this.clouds.rotation.x = 23.44 * (Math.PI / 180)
     this.scene.add(this.clouds)
 
+    // Bind Earth's cloud texture into earthMat for soft surface cloud shadows
+    this.earthMat.uniforms.uCloudsTex.value = cloudsTex
+
     // --- narrow atmospheric rim (may bloom; Earth must not) ---
+    this.earthAtmoMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+      },
+      vertexShader: ATMO_VERT,
+      fragmentShader: ATMO_FRAG,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+    })
     const atmo = new THREE.Mesh(
       new THREE.SphereGeometry(1.09, 128, 128),
-      new THREE.ShaderMaterial({
-        vertexShader: ATMO_VERT,
-        fragmentShader: ATMO_FRAG,
-        blending: THREE.AdditiveBlending,
-        side: THREE.BackSide,
-        transparent: true,
-        depthWrite: false,
-      }),
+      this.earthAtmoMat,
     )
     this.scene.add(atmo)
 
@@ -1198,6 +1246,10 @@ export class GlobeEngine {
     })
     this.sunCorona = new THREE.Mesh(coronaGeo, coronaMat)
     this.sun.add(this.sunCorona)
+
+    this.sunEffects = createSunEffects(SUN_SCENE_RADIUS)
+    this.sun.add(this.sunEffects.prominenceGroup)
+    this.scene.add(this.sunEffects.flareGroup)
 
     // ═══════════════════════════════════════════════════════════════════════
     // SOLAR SYSTEM PLANETS & MOONS — dynamic from PLANETS config
@@ -1378,6 +1430,11 @@ export class GlobeEngine {
   // ─── Planet Factory ─────────────────────────────────────────────────────
   private createPlanet(def: PlanetDef, loader: THREE.TextureLoader): PlanetRuntime {
     const tex = createPlanetBaseTexture(def.id)
+    const saturnRingTex =
+      def.id === 'saturn' && def.ring?.texture
+        ? loader.load(`${import.meta.env.BASE_URL}textures/${def.ring.texture}`)
+        : null
+    const isGasOrCloudWorld = ['jupiter', 'saturn', 'uranus', 'neptune', 'venus', 'titan'].includes(def.id)
 
     const geo = new THREE.SphereGeometry(def.radius, def.segments, def.segments)
     geo.rotateX(Math.PI / 2) // poles -> +z
@@ -1390,6 +1447,16 @@ export class GlobeEngine {
         uAmbient: { value: def.parent ? 0.30 : 0.06 },
         uSunDir: { value: new THREE.Vector3(1, 0, 0) },
         uTime: { value: 0 },
+        uBumpStrength: { value: isGasOrCloudWorld ? 0.0 : 0.28 },
+        uLimbDarkening: { value: isGasOrCloudWorld ? 0.38 : 0.0 },
+        uAtmoScatterColor: { value: new THREE.Vector3(...(def.atmosphereColor ?? [0, 0, 0])) },
+        uAtmoScatterStrength: { value: def.atmosphereColor ? 0.22 : 0.0 },
+        uRingShadowEnabled: { value: saturnRingTex ? 1.0 : 0.0 },
+        uRingShadowTex: { value: saturnRingTex ?? tex },
+        uRingInner: { value: def.ring ? def.radius * def.ring.innerRadius : 1.0 },
+        uRingOuter: { value: def.ring ? def.radius * def.ring.outerRadius : 2.0 },
+        uRingNormal: { value: new THREE.Vector3(0, 0, 1) },
+        uPlanetCenter: { value: new THREE.Vector3() },
       },
       vertexShader: /* glsl */ `
           #include <common>
@@ -1413,17 +1480,75 @@ export class GlobeEngine {
         uniform float uAmbient;
         uniform vec3 uSunDir;
         uniform float uTime;
+        uniform float uBumpStrength;
+        uniform float uLimbDarkening;
+        uniform vec3 uAtmoScatterColor;
+        uniform float uAtmoScatterStrength;
+        uniform float uRingShadowEnabled;
+        uniform sampler2D uRingShadowTex;
+        uniform float uRingInner;
+        uniform float uRingOuter;
+        uniform vec3 uRingNormal;
+        uniform vec3 uPlanetCenter;
         varying vec2 vUv;
         varying vec3 vNormalW;
         varying vec3 vPosW;
+
+        float texLuma(vec2 uvCoord) {
+          return dot(texture2D(uTex, uvCoord).rgb, vec3(0.299, 0.587, 0.114));
+        }
+
         void main() {
         #include <logdepthbuf_fragment>
           vec3 sampled = texture2D(uTex, vUv).rgb;
           vec3 texCol = clamp(sampled * uTint, 0.0, 1.0);
-          float lit = dot(vNormalW, uSunDir);
-          float day = smoothstep(-0.15, 0.35, lit);
-          vec3 col = texCol * (uAmbient + (1.0 - uAmbient) * day);
-          gl_FragColor = vec4(col, 1.0);
+          vec3 baseN = normalize(vNormalW);
+          vec3 n = baseN;
+
+          if (uBumpStrength > 0.01) {
+            float h = dot(sampled, vec3(0.299, 0.587, 0.114));
+            vec3 dpx = dFdx(vPosW);
+            vec3 dpy = dFdy(vPosW);
+            vec3 r1 = cross(dpy, baseN);
+            vec3 r2 = cross(baseN, dpx);
+            float det = dot(dpx, r1);
+            if (abs(det) > 1e-10) {
+              float hx = texLuma(vUv + vec2(0.0012, 0.0));
+              float hy = texLuma(vUv + vec2(0.0, 0.0012));
+              float dhx = (hx - h) * uBumpStrength;
+              float dhy = (hy - h) * uBumpStrength;
+              vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
+              n = normalize(abs(det) * baseN - grad * 0.45);
+            }
+          }
+
+          float litGeom = dot(baseN, uSunDir);
+          float lit = dot(n, uSunDir);
+          float day = smoothstep(-0.15, 0.35, lit) * smoothstep(-0.14, 0.12, litGeom);
+
+          float ringShade = 1.0;
+          if (uRingShadowEnabled > 0.5 && litGeom > -0.05) {
+            float den = dot(uSunDir, uRingNormal);
+            if (abs(den) > 1e-3) {
+              float tHit = dot(uPlanetCenter - vPosW, uRingNormal) / den;
+              if (tHit > 0.0) {
+                float rHit = length((vPosW + uSunDir * tHit) - uPlanetCenter);
+                if (rHit >= uRingInner && rHit <= uRingOuter) {
+                  float rt = (rHit - uRingInner) / max(uRingOuter - uRingInner, 1e-4);
+                  float rAlpha = texture2D(uRingShadowTex, vec2(rt, 0.5)).a;
+                  ringShade = 1.0 - rAlpha * 0.72;
+                }
+              }
+            }
+          }
+
+          vec3 viewDir = normalize(cameraPosition - vPosW);
+          float ndv = max(dot(baseN, viewDir), 0.0);
+          float limb = uLimbDarkening > 0.01 ? pow(max(ndv, 0.08), uLimbDarkening) : 1.0;
+          float fresnel = pow(1.0 - ndv, 3.2) * smoothstep(-0.1, 0.45, litGeom) * uAtmoScatterStrength;
+
+          vec3 col = texCol * (uAmbient + (1.0 - uAmbient) * day * ringShade) * limb + uAtmoScatterColor * fresnel;
+          gl_FragColor = vec4(min(col, vec3(0.94)), 1.0);
         }
       `,
     })
@@ -1516,101 +1641,122 @@ export class GlobeEngine {
     orbitLine.visible = false
     this.scene.add(orbitLine)
 
-    // Planetary ring systems. Saturn uses the detailed texture; the fainter
-    // giant-planet rings use a deliberately subtle procedural material.
+    // Venus super-rotating sulfuric acid upper cloud deck
+    let extraCloudsMat: THREE.ShaderMaterial | undefined
+    if (def.id === 'venus') {
+      const vCloudGeo = new THREE.SphereGeometry(def.radius * 1.013, 72, 72)
+      vCloudGeo.rotateX(Math.PI / 2)
+      extraCloudsMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+          uTime: { value: 0 },
+        },
+        vertexShader: /* glsl */ `
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
+          varying vec3 vLocal;
+          varying vec3 vNormalW;
+          varying vec3 vPosW;
+          void main() {
+            vLocal = normalize(position);
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vPosW = wp.xyz;
+            vNormalW = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+            #include <logdepthbuf_vertex>
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          #include <logdepthbuf_pars_fragment>
+          uniform vec3 uSunDir;
+          uniform float uTime;
+          varying vec3 vLocal;
+          varying vec3 vNormalW;
+          varying vec3 vPosW;
+
+          float hash3(vec3 p) {
+            p = fract(p * 0.1031);
+            p += dot(p, p.zyx + 31.32);
+            return fract((p.x + p.y) * p.z);
+          }
+
+          float vNoise(vec3 p) {
+            vec3 i = floor(p);
+            vec3 f = fract(p);
+            vec3 u = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), u.x),
+                  mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), u.x), u.y),
+              mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), u.x),
+                  mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), u.x), u.y),
+              u.z
+            );
+          }
+
+          void main() {
+          #include <logdepthbuf_fragment>
+            float drift = uTime * 0.035;
+            float ca = cos(drift);
+            float sa = sin(drift);
+            vec3 q = vec3(vLocal.x * ca - vLocal.y * sa, vLocal.x * sa + vLocal.y * ca, vLocal.z * 2.2);
+            float band = vNoise(q * 3.5) * 0.6 + vNoise(q * 7.5 + vec3(4.1, 1.7, 2.3)) * 0.4;
+            float streak = 0.5 + 0.5 * sin(vLocal.z * 9.0 + band * 4.5);
+            float density = smoothstep(0.28, 0.84, band * 0.72 + streak * 0.28);
+            float sd = dot(normalize(vNormalW), uSunDir);
+            float day = smoothstep(-0.16, 0.36, sd);
+            vec3 viewDir = normalize(cameraPosition - vPosW);
+            float limb = pow(max(dot(normalize(vNormalW), viewDir), 0.1), 0.32);
+            vec3 col = mix(vec3(0.84, 0.69, 0.43), vec3(0.95, 0.87, 0.68), streak) * (0.06 + 0.94 * day) * limb;
+            gl_FragColor = vec4(min(col, vec3(0.92)), density * 0.46);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+      })
+      const vClouds = new THREE.Mesh(vCloudGeo, extraCloudsMat)
+      vClouds.name = 'venus-clouds'
+      mesh.add(vClouds)
+    }
+
+    // Planetary ring systems: Jupiter gets 3D rocky debris, Saturn gets a
+    // shadowed disc + 3D ice chunks, and Uranus/Neptune get shadowed XY bands.
     let ring: THREE.Mesh | THREE.Group | undefined
-    if (def.ring?.bands) {
-      const bandGroup = new THREE.Group()
-      for (const band of def.ring.bands) {
-        // A measured 2 km ring is a millionth of the body radius, so anything
-        // under the minimum width is widened around its own centre line and
-        // flagged in the data as drawn wider than measured.
-        const centre = (band.innerRadius + band.outerRadius) / 2
-        const halfWidth = Math.max(
-          (band.outerRadius - band.innerRadius) / 2,
-          RING_BAND_MIN_WIDTH_RATIO / 2,
-        )
-        const bandGeo = new THREE.RingGeometry(
-          def.radius * (centre - halfWidth),
-          def.radius * (centre + halfWidth),
-          96,
-        )
-        const bandMesh = new THREE.Mesh(
-          bandGeo,
-          new THREE.MeshBasicMaterial({
-            color: def.ring.color,
-            opacity: band.opacity,
-            transparent: true,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          }),
-        )
-        bandMesh.name = band.name
-        bandGroup.add(bandMesh)
-      }
-      bandGroup.rotation.x = Math.PI / 2
-      mesh.add(bandGroup)
-      ring = bandGroup
+    let jupiterRing: JupiterRingRuntime | undefined
+    let saturnRing: SaturnRingRuntime | undefined
+    let bandRing: ShadowedBandRingRuntime | undefined
+    if (def.id === 'jupiter' && def.ring) {
+      jupiterRing = createJupiterRing(def.radius, this.renderer.getPixelRatio())
+      jupiterRing.setPixelRatio(
+        this.renderer.getPixelRatio(),
+        Math.max(1, this.container.clientHeight),
+      )
+      mesh.add(jupiterRing.group)
+      ring = jupiterRing.group
+    } else if (def.id === 'saturn' && def.ring && saturnRingTex) {
+      saturnRing = createSaturnRing(
+        def.radius,
+        saturnRingTex,
+        def.ring.innerRadius,
+        def.ring.outerRadius,
+      )
+      mesh.add(saturnRing.group)
+      ring = saturnRing.group
+    } else if (def.ring?.bands) {
+      bandRing = createShadowedBandRing(def.radius, def.ring)
+      mesh.add(bandRing.group)
+      ring = bandRing.group
     } else if (def.ring) {
       const innerR = def.radius * def.ring.innerRadius
       const outerR = def.radius * def.ring.outerRadius
       const ringGeo = new THREE.RingGeometry(innerR, outerR, 128)
-      const ringMat = def.ring.texture
-        ? new THREE.ShaderMaterial({
-            uniforms: {
-              uRingTex: {
-                value: loader.load(
-                  `${import.meta.env.BASE_URL}textures/${def.ring.texture}`,
-                ),
-              },
-              uInnerR: { value: innerR },
-              uOuterR: { value: outerR },
-              uOpacity: { value: def.ring.opacity },
-            },
-            vertexShader: /* glsl */ `
-            #include <common>
-            #include <logdepthbuf_pars_vertex>
-          varying vec3 vLocalPos;
-          void main() {
-            vLocalPos = position;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            #include <logdepthbuf_vertex>
-          }
-        `,
-            fragmentShader: /* glsl */ `
-          #include <logdepthbuf_pars_fragment>
-          varying vec3 vLocalPos;
-          uniform sampler2D uRingTex;
-          uniform float uInnerR;
-          uniform float uOuterR;
-          uniform float uOpacity;
-
-          void main() {
-          #include <logdepthbuf_fragment>
-            float r = length(vLocalPos.xy);
-            float t = (r - uInnerR) / (uOuterR - uInnerR);
-            t = clamp(t, 0.0, 1.0);
-
-            vec4 ringCol = texture2D(uRingTex, vec2(t, 0.5));
-            float edgeFade = smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.96, 1.0, t));
-
-            gl_FragColor = vec4(ringCol.rgb, ringCol.a * edgeFade * uOpacity);
-          }
-        `,
-            side: THREE.DoubleSide,
-            transparent: true,
-            depthWrite: false,
-            blending: THREE.NormalBlending,
-          })
-        : new THREE.MeshBasicMaterial({
-            color: def.ring.color,
-            opacity: def.ring.opacity,
-            transparent: true,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          })
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: def.ring.color,
+        opacity: def.ring.opacity,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
       ring = new THREE.Mesh(ringGeo, ringMat)
-      ring.rotation.x = Math.PI / 2
       mesh.add(ring)
     }
 
@@ -1668,6 +1814,10 @@ export class GlobeEngine {
       atmo,
       orbitLine,
       ring,
+      jupiterRing,
+      saturnRing,
+      bandRing,
+      extraCloudsMat,
       minorMoonPoints,
       moons: moonRTs,
       ensureLoaded,
@@ -1870,6 +2020,7 @@ export class GlobeEngine {
     for (const g of this.groups) g.mat.uniforms.uPixelRatio.value = dpr
     if (this.starsMat) this.starsMat.uniforms.uPixelRatio.value = dpr
     if (this.deepFieldStarsMat) this.deepFieldStarsMat.uniforms.uPixelRatio.value = dpr
+    for (const rt of this.planetRuntimes) rt.jupiterRing?.setPixelRatio(dpr, h)
     if (this.replacement) {
       for (const g of this.replacement) g.mat.uniforms.uPixelRatio.value = dpr
     }
@@ -2180,9 +2331,17 @@ export class GlobeEngine {
 
       // Check clickable deep-space probe markers first when the probes layer is active
       if (this.probeGroup?.visible) {
-        const probeHits = raycaster.intersectObjects(this.probeGroup.children, false)
+        const probeHits = raycaster.intersectObjects(this.probeGroup.children, true)
         if (probeHits.length > 0) {
-          const probe = probeHits[0].object.userData.probe as DeepSpaceProbe | undefined
+          let curr: THREE.Object3D | null = probeHits[0].object
+          let probe: DeepSpaceProbe | undefined
+          while (curr) {
+            if (curr.userData.probe) {
+              probe = curr.userData.probe as DeepSpaceProbe
+              break
+            }
+            curr = curr.parent
+          }
           if (probe) {
             this.cb.onSelectProbe?.(probe)
             return
@@ -2299,6 +2458,7 @@ export class GlobeEngine {
     this.sun.position.set(sunPosition.x, sunPosition.y, sunPosition.z)
     this.tmpVec1.copy(this.sun.position).normalize()
     ;(this.earthMat.uniforms.uSunDir.value as THREE.Vector3).copy(this.tmpVec1)
+    ;(this.earthAtmoMat.uniforms.uSunDir.value as THREE.Vector3).copy(this.tmpVec1)
     if (this.moonMat.uniforms.uSunDir) {
       ;(this.moonMat.uniforms.uSunDir.value as THREE.Vector3).copy(this.tmpVec1)
     }
@@ -2340,6 +2500,8 @@ export class GlobeEngine {
     this.reusableDate.setTime(simMs)
     this.earth.rotation.z = satellite.gstime(this.reusableDate)
     this.clouds.rotation.z = (simS * 0.00015) + (performance.now() * 0.00003)
+    this.earthMat.uniforms.uCloudOffset.value =
+      (((this.clouds.rotation.z - this.earth.rotation.z) / (Math.PI * 2)) % 1 + 1) % 1
     const nowS = performance.now() * 0.001
     const twinkleEnabled = this.reducedMotion ? 0 : 1
     this.earthMat.uniforms.uTime.value = nowS
@@ -2372,6 +2534,14 @@ export class GlobeEngine {
         if (!heliocentric) continue
         const scene = compressHeliocentricPosition(heliocentric)
         probe.position.set(scene.x, scene.y, scene.z).add(this.sun.position)
+        probe.lookAt(this.sun.position)
+        const mats = probe.userData.spacecraftMaterials as THREE.ShaderMaterial[] | undefined
+        if (mats) {
+          this.tmpVec1.copy(this.sun.position).sub(probe.position).normalize()
+          for (const m of mats) {
+            ;(m.uniforms.uSunDir.value as THREE.Vector3).copy(this.tmpVec1)
+          }
+        }
       }
       if (this.probeTrajectoriesGroup) {
         this.probeTrajectoriesGroup.position.copy(this.sun.position)
@@ -2474,7 +2644,9 @@ export class GlobeEngine {
 
         const dir = this.tmpVec3.copy(this.flyToStartCam).sub(this.flyToStartTarget).normalize()
         if (dir.lengthSq() < 0.01 || !isFinite(dir.x)) dir.set(0, -1, 0.5).normalize()
-        const endCamPos = this.tmpVec4.copy(currentTargetPos).add(dir.multiplyScalar(Math.max(0.20, targetRadius * 3.4)))
+        const focusMultiplier =
+          this.focusTarget === 'jupiter' ? 4.25 : this.focusTarget === 'saturn' ? 4.15 : 3.4
+        const endCamPos = this.tmpVec4.copy(currentTargetPos).add(dir.multiplyScalar(Math.max(0.20, targetRadius * focusMultiplier)))
 
         this.controls.target.lerpVectors(this.flyToStartTarget, currentTargetPos, ease)
         this.camera.position.lerpVectors(this.flyToStartCam, endCamPos, ease)
@@ -2584,6 +2756,26 @@ export class GlobeEngine {
 
     this.controls.update()
     this.updateTextureLod()
+    this.sunOccluders[0].center.copy(this.earth.position)
+    this.sunOccluders[1].center.copy(this.moon.position)
+    const focusedOcc =
+      this.focusTarget !== 'earth' && this.focusTarget !== 'moon' && this.focusTarget !== 'sun'
+        ? this.getTargetBodyInfo(this.focusTarget)
+        : null
+    if (focusedOcc) {
+      focusedOcc.mesh.getWorldPosition(this.sunOccluders[2].center)
+      this.sunOccluders[2].radius = focusedOcc.radius
+    } else {
+      this.sunOccluders[2].radius = 0
+    }
+    this.sunEffects.update(
+      nowS,
+      this.camera,
+      this.sun.position,
+      this.sunOccluders,
+      this.currentTheme,
+      this.reducedMotion,
+    )
     this.anchorSky()
     this.composer.render()
     this.monitorPerf(performance.now())
@@ -2630,8 +2822,39 @@ export class GlobeEngine {
     // Calculate vector pointing from planet to Sun for accurate 3D lighting without garbage collection
     const bodySunDir = this.tmpVec1.copy(sunPos).sub(mesh.position).normalize()
     if (bodySunDir.lengthSq() < 0.001) bodySunDir.set(1, 0, 0)
-    mat.uniforms.uTime.value = performance.now() * 0.001
+    const nowS = performance.now() * 0.001
+    mat.uniforms.uTime.value = nowS
     ;(mat.uniforms.uSunDir.value as THREE.Vector3).copy(bodySunDir)
+    ;(mat.uniforms.uPlanetCenter.value as THREE.Vector3).copy(mesh.position)
+    ;(mat.uniforms.uRingNormal.value as THREE.Vector3)
+      .set(0, 0, 1)
+      .applyQuaternion(mesh.quaternion)
+      .normalize()
+    if (prt.extraCloudsMat) {
+      prt.extraCloudsMat.uniforms.uTime.value = this.reducedMotion ? 0 : nowS
+      ;(prt.extraCloudsMat.uniforms.uSunDir.value as THREE.Vector3).copy(bodySunDir)
+    }
+    if (prt.jupiterRing) {
+      prt.jupiterRing.update(
+        nowS,
+        bodySunDir,
+        mesh.position,
+        mesh.rotation.z,
+        this.reducedMotion,
+      )
+    }
+    if (prt.saturnRing) {
+      prt.saturnRing.update(
+        nowS,
+        bodySunDir,
+        mesh.position,
+        mesh.rotation.z,
+        this.reducedMotion,
+      )
+    }
+    if (prt.bandRing) {
+      prt.bandRing.update(bodySunDir, mesh.position, mesh.rotation.z)
+    }
 
     for (const m of moons) {
       this.animatePlanet(m, simMs, sunPos, mesh.position, planetPositions)
@@ -2932,6 +3155,10 @@ export class GlobeEngine {
       this.bloom.radius = 0.25
       this.bloom.threshold = 0.98
     }
+    for (const rt of this.planetRuntimes) {
+      rt.jupiterRing?.setTheme(theme)
+      rt.saturnRing?.setTheme(theme)
+    }
   }
 
   setPlanetaryOrbitsVisible(v: boolean) {
@@ -2959,8 +3186,8 @@ export class GlobeEngine {
     const targetWorld = new THREE.Vector3(scenePos.x, scenePos.y, scenePos.z).add(this.sun.position)
     this.flyToActive = false
     this.controls.target.copy(targetWorld)
-    const offset = targetWorld.clone().normalize().multiplyScalar(6)
-    if (offset.lengthSq() < 1) offset.set(4, 3, 4)
+    const offset = targetWorld.clone().normalize().multiplyScalar(2.2)
+    if (offset.lengthSq() < 0.5) offset.set(1.5, 1.1, 1.5)
     this.camera.position.copy(targetWorld).add(offset)
     this.controls.update()
     return true
@@ -3315,12 +3542,7 @@ export class GlobeEngine {
     for (const p of DEEP_SPACE_PROBES) {
       if (!p.rendered) continue
       const color = PROBE_TRAJECTORY_COLORS[p.id] ?? 0x38bdf8
-      const geo = new THREE.SphereGeometry(0.11, 16, 16)
-      const mat = new THREE.MeshBasicMaterial({ color })
-      const mesh = new THREE.Mesh(geo, mat)
-      mesh.name = p.name
-      mesh.userData.probe = p
-      group.add(mesh)
+      group.add(createSpacecraftModel(p, color))
     }
     return group
   }

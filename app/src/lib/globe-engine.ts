@@ -50,6 +50,7 @@ import { MOON_SCENE_RADIUS, SUN_SCENE_RADIUS } from './scene-scale'
 import { DEEP_SPACE_PROBES, type DeepSpaceProbe } from './probes'
 import { CONSTELLATIONS } from './constellations'
 import { buildStarFieldBuffers } from './star-catalog'
+import { buildDeepFieldStarBuffers } from './deep-field-stars'
 import {
   estimateTextureBytes,
   textureLodAction,
@@ -423,7 +424,7 @@ void main() {
 `
 
 /** Star alpha per theme: bright enough to read, below the bloom threshold. */
-const DARK_SKY_STAR_OPACITY = 0.62
+const DARK_SKY_STAR_OPACITY = 0.96
 const LIGHT_SKY_STAR_OPACITY = 0.82
 
 // The sky is drawn as one point per catalogued star, so point size has to vary
@@ -433,15 +434,19 @@ const STAR_VERT = /* glsl */ `
   #include <common>
   #include <logdepthbuf_pars_vertex>
 attribute float aSize;
+attribute float aPhase;
 uniform float uPixelRatio;
+uniform float uSizeScale;
 varying vec3 vColour;
+varying float vPhase;
 void main() {
   vColour = color;
+  vPhase = aPhase;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   // No size attenuation: the celestial sphere is a fixed shell around the
   // camera, so a star must not swell as the camera drifts toward it.
-  gl_PointSize = aSize * uPixelRatio;
+  gl_PointSize = aSize * uSizeScale * uPixelRatio;
   #include <logdepthbuf_vertex>
 }
 `
@@ -450,16 +455,70 @@ const STAR_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 uniform vec3 uTint;
 uniform float uOpacity;
+uniform float uTime;
+uniform float uTwinkle;
+uniform float uIsLight;
 varying vec3 vColour;
+varying float vPhase;
 void main() {
 #include <logdepthbuf_fragment>
-  // Round off the square point sprite and soften its edge, so bright stars
-  // read as discs instead of pixel blocks.
-  vec2 offset = gl_PointCoord - vec2(0.5);
-  float radius = length(offset);
-  if (radius > 0.5) discard;
-  float edge = 1.0 - smoothstep(0.32, 0.5, radius);
-  gl_FragColor = vec4(vColour * uTint, uOpacity * edge);
+  if (uIsLight > 0.5) {
+    vec2 offset = gl_PointCoord - vec2(0.5);
+    float radius = length(offset);
+    if (radius > 0.5) discard;
+    float edge = 1.0 - smoothstep(0.32, 0.5, radius);
+    gl_FragColor = vec4(vColour * uTint, uOpacity * edge);
+    return;
+  }
+  vec2 offset = (gl_PointCoord - vec2(0.5)) * 2.0;
+  float r = length(offset);
+  if (r > 1.0) discard;
+  float core = exp(-r * r * 18.0);
+  float halo = exp(-r * r * 3.8) * 0.42;
+  float mask = smoothstep(1.0, 0.65, r);
+  float twinkle = mix(1.0, 0.88 + 0.12 * sin(uTime * (0.9 + vPhase * 1.4) + vPhase * 62.8318), uTwinkle);
+  vec3 col = mix(vColour, vec3(1.0), core * 0.78) * uTint;
+  float alpha = (core + halo) * mask * uOpacity;
+  gl_FragColor = vec4(col * (core + halo) * twinkle * mask * uOpacity, alpha);
+}
+`
+
+const DEEP_STAR_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+attribute float aSize;
+attribute float aPhase;
+uniform float uPixelRatio;
+varying vec3 vColour;
+varying float vPhase;
+void main() {
+  vColour = color;
+  vPhase = aPhase;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = aSize * uPixelRatio;
+  #include <logdepthbuf_vertex>
+}
+`
+
+const DEEP_STAR_FRAG = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+uniform float uTime;
+uniform float uTwinkle;
+varying vec3 vColour;
+varying float vPhase;
+void main() {
+#include <logdepthbuf_fragment>
+  vec2 offset = (gl_PointCoord - vec2(0.5)) * 2.0;
+  float r = length(offset);
+  if (r > 1.0) discard;
+  float core = exp(-r * r * 18.0);
+  float halo = exp(-r * r * 3.8) * 0.42;
+  float mask = smoothstep(1.0, 0.65, r);
+  float twinkle = mix(1.0, 0.88 + 0.12 * sin(uTime * (0.85 + vPhase * 1.5) + vPhase * 62.8318), uTwinkle);
+  vec3 col = mix(vColour, vec3(1.0), core * 0.78);
+  float intensity = (core + halo) * twinkle * mask * 0.92;
+  gl_FragColor = vec4(col * intensity, (core + halo) * mask);
 }
 `
 
@@ -706,6 +765,8 @@ export class GlobeEngine {
   private lastFocusPos = new THREE.Vector3()
   private hasLastFocusPos = false
   private starsMat: THREE.ShaderMaterial | null = null
+  private deepFieldStars: THREE.Points | null = null
+  private deepFieldStarsMat: THREE.ShaderMaterial | null = null
   private skyGroup: THREE.Group | null = null
   public currentTheme: 'dark' | 'light' = 'dark'
   public isCinematicTourActive: boolean = false
@@ -1150,6 +1211,8 @@ export class GlobeEngine {
     // sphere, so they share a group and move together with the camera.
     this.skyGroup = new THREE.Group()
     this.skyGroup.add(this.makeStars())
+    this.deepFieldStars = this.makeDeepFieldStars()
+    this.skyGroup.add(this.deepFieldStars)
     this.scene.add(this.skyGroup)
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1621,24 +1684,62 @@ export class GlobeEngine {
    */
   private makeStars(): THREE.Points {
     const { positions, colours, sizes } = buildStarFieldBuffers()
+    const phases = new Float32Array(sizes.length)
+    for (let i = 0; i < sizes.length; i++) {
+      phases[i] = (i * 0.61803398875) % 1
+    }
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
     geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1))
+    geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1))
 
     const material = new THREE.ShaderMaterial({
       uniforms: {
         uPixelRatio: { value: this.renderer.getPixelRatio() },
         uTint: { value: new THREE.Color(0xffffff) },
         uOpacity: { value: DARK_SKY_STAR_OPACITY },
+        uTime: { value: 0 },
+        uTwinkle: { value: this.reducedMotion ? 0 : 1 },
+        uSizeScale: { value: 2.1 },
+        uIsLight: { value: 0 },
       },
       vertexShader: STAR_VERT,
       fragmentShader: STAR_FRAG,
       vertexColors: true,
       transparent: true,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
     this.starsMat = material
+
+    const points = new THREE.Points(geometry, material)
+    points.frustumCulled = false
+    return points
+  }
+
+  private makeDeepFieldStars(): THREE.Points {
+    const { positions, colours, sizes, phases } = buildDeepFieldStarBuffers()
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
+    geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1))
+    geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1))
+
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uPixelRatio: { value: this.renderer.getPixelRatio() },
+        uTime: { value: 0 },
+        uTwinkle: { value: this.reducedMotion ? 0 : 1 },
+      },
+      vertexShader: DEEP_STAR_VERT,
+      fragmentShader: DEEP_STAR_FRAG,
+      vertexColors: true,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.deepFieldStarsMat = material
 
     const points = new THREE.Points(geometry, material)
     points.frustumCulled = false
@@ -1768,6 +1869,7 @@ export class GlobeEngine {
     this.composer.setSize(w, h)
     for (const g of this.groups) g.mat.uniforms.uPixelRatio.value = dpr
     if (this.starsMat) this.starsMat.uniforms.uPixelRatio.value = dpr
+    if (this.deepFieldStarsMat) this.deepFieldStarsMat.uniforms.uPixelRatio.value = dpr
     if (this.replacement) {
       for (const g of this.replacement) g.mat.uniforms.uPixelRatio.value = dpr
     }
@@ -2238,10 +2340,20 @@ export class GlobeEngine {
     this.reusableDate.setTime(simMs)
     this.earth.rotation.z = satellite.gstime(this.reusableDate)
     this.clouds.rotation.z = (simS * 0.00015) + (performance.now() * 0.00003)
-    this.earthMat.uniforms.uTime.value = performance.now() * 0.001
-    this.moonMat.uniforms.uTime.value = performance.now() * 0.001
-    this.sunMat.uniforms.uTime.value = performance.now() * 0.001
-    ;(this.sunCorona.material as THREE.ShaderMaterial).uniforms.uTime.value = performance.now() * 0.001
+    const nowS = performance.now() * 0.001
+    const twinkleEnabled = this.reducedMotion ? 0 : 1
+    this.earthMat.uniforms.uTime.value = nowS
+    this.moonMat.uniforms.uTime.value = nowS
+    this.sunMat.uniforms.uTime.value = nowS
+    ;(this.sunCorona.material as THREE.ShaderMaterial).uniforms.uTime.value = nowS
+    if (this.starsMat) {
+      this.starsMat.uniforms.uTime.value = nowS
+      this.starsMat.uniforms.uTwinkle.value = twinkleEnabled
+    }
+    if (this.deepFieldStarsMat) {
+      this.deepFieldStarsMat.uniforms.uTime.value = nowS
+      this.deepFieldStarsMat.uniforms.uTwinkle.value = twinkleEnabled
+    }
     const planetPositions = getGeocentricScenePositions(simMs)
     this.updateSun(simMs, planetPositions.sun)
     this.updateComets(planetPositions)
@@ -2785,11 +2897,18 @@ export class GlobeEngine {
       // Cool daylight space keeps planet texture contrast while making the scene readable.
       this.scene.background = new THREE.Color(0xe8f1f6)
       this.renderer.setClearColor(0xe8f1f6, 1)
+      if (this.deepFieldStars) this.deepFieldStars.visible = false
       if (this.starsMat) {
         // Star colours are multiplied down to a dark slate so the real sky
         // stays visible against a bright background.
         this.starsMat.uniforms.uTint.value.setHex(0x173a52)
         this.starsMat.uniforms.uOpacity.value = LIGHT_SKY_STAR_OPACITY
+        this.starsMat.uniforms.uIsLight.value = 1
+        this.starsMat.uniforms.uSizeScale.value = 1
+        if (this.starsMat.blending !== THREE.NormalBlending) {
+          this.starsMat.blending = THREE.NormalBlending
+          this.starsMat.needsUpdate = true
+        }
       }
       this.bloom.strength = 0.2
       this.bloom.radius = 0.12
@@ -2798,9 +2917,16 @@ export class GlobeEngine {
       // Deep Dark Space Theme
       this.scene.background = null
       this.renderer.setClearColor(0x000000, 1)
+      if (this.deepFieldStars) this.deepFieldStars.visible = true
       if (this.starsMat) {
         this.starsMat.uniforms.uTint.value.setHex(0xffffff)
         this.starsMat.uniforms.uOpacity.value = DARK_SKY_STAR_OPACITY
+        this.starsMat.uniforms.uIsLight.value = 0
+        this.starsMat.uniforms.uSizeScale.value = 2.1
+        if (this.starsMat.blending !== THREE.AdditiveBlending) {
+          this.starsMat.blending = THREE.AdditiveBlending
+          this.starsMat.needsUpdate = true
+        }
       }
       this.bloom.strength = 0.45
       this.bloom.radius = 0.25

@@ -117,7 +117,11 @@ function setUrlSat(norad: number | null) {
   window.history.replaceState(null, '', url)
 }
 
-export default function Home() {
+interface HomeProps {
+  initialLanguage?: UiLanguage
+}
+
+export default function Home({ initialLanguage }: HomeProps = {}) {
   const mountRef = useRef<HTMLDivElement>(null)
   const engineRef = useRef<GlobeEngine | null>(null)
   const clock = useSimClock()
@@ -192,7 +196,9 @@ export default function Home() {
   const [satelliteThinning, setSatelliteThinning] = useState(1)
   const [residentTextureBytes, setResidentTextureBytes] = useState(0)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => initialDeepLink.theme ?? 'dark')
-  const [uiLanguage, setUiLanguage] = useState<UiLanguage>(() => initialDeepLink.lang ?? 'tr')
+  const [uiLanguage, setUiLanguage] = useState<UiLanguage>(
+    () => initialDeepLink.lang ?? initialLanguage ?? 'tr',
+  )
   const [searchNotice, setSearchNotice] = useState<string | null>(null)
   const earthObservatory = useEarthObservatory(earthObservatoryOpen)
   const smallBodies = useSmallBodies(smallBodiesOpen)
@@ -1349,7 +1355,7 @@ export default function Home() {
 
   if (!webglOk) {
     return (
-      <div className="h-full w-full overflow-y-auto bg-[#04060a]">
+      <div className="h-full w-full overflow-y-auto bg-black">
         <LazyPanelBoundary language={uiLanguage} label={t('Statik uydu tablosu', 'Static satellite table')}>
           <FallbackTable dataset={dataset} />
         </LazyPanelBoundary>
@@ -1359,7 +1365,7 @@ export default function Home() {
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-[#04060a] font-sans text-slate-200"
+      className="relative h-full w-full overflow-hidden bg-black font-sans text-slate-200"
       data-space-theme={theme}
     >
       {/* 3D Canvas */}

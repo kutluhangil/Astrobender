@@ -9,9 +9,27 @@ function expectInsideViewport(box: { x: number; y: number; width: number; height
   expect(box.y + box.height).toBeLessThanOrEqual(height)
 }
 
+test('landing page keeps headline and enter CTA inside desktop and mobile viewports', async ({ page }) => {
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/')
+    await expect(page.locator('canvas')).toBeVisible()
+    for (const locator of [
+      page.getByText('ASTROBENDER // SOL-03'),
+      page.getByRole('heading', { name: 'Kendi yörüngesi olan bir gözlemevi.' }),
+      page.getByRole('button', { name: /Gözlemevine Gir/ }),
+    ]) {
+      expectInsideViewport(await locator.boundingBox(), width, height)
+    }
+  }
+})
+
 test('desktop observatory keeps its primary HUD controls inside the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/')
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
 
   for (const locator of [
@@ -26,7 +44,7 @@ test('desktop observatory keeps its primary HUD controls inside the viewport', a
 
 test('mobile observatory keeps essential controls reachable and opens disclosures', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/')
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
 
   const search = page.getByRole('textbox', { name: 'Gözlemevinde ara' })

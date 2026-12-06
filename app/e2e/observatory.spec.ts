@@ -7,10 +7,29 @@ import { expect, test } from '@playwright/test'
  */
 const SKYWATCH_FIXED_NOW = new Date('2026-08-13T09:00:00Z')
 
-test.beforeEach(async ({ page }) => {
+test('landing page renders AsteroidBeltPlanet, switches language, and enters observatory', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.goto('/')
+  await expect(page.locator('canvas')).toBeVisible()
+  await expect(page.getByText('ASTROBENDER // SOL-03')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Kendi yörüngesi olan bir gözlemevi.' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Arayüzü İngilizce yap' }).click()
+  await expect(page.getByRole('heading', { name: 'An observatory with its own gravity.' })).toBeVisible()
+
+  await page.getByRole('button', { name: /Enter Observatory/ }).click()
+  await expect(page).toHaveURL(/#observatory$/)
+  await expect(page.getByRole('heading', { name: /A STROBENDER/ })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Search the observatory' })).toBeVisible()
+  expect(pageErrors).toEqual([])
+})
+
+test.describe('observatory', () => {
+test.beforeEach(async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
   await expect(page.getByRole('heading', { name: /A STROBENDER/ })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Gözlemevinde ara' })).toBeVisible()
@@ -447,4 +466,5 @@ test('deep link hydrates body and Hohmann transfer calculator and discloses enla
   await page.getByRole('button', { name: 'Phobos uydusunu seç' }).click()
   await expect(page.getByRole('heading', { name: 'Phobos (Phobos)' })).toBeVisible()
   await expect(page.getByText(/Görünürlük için.*büyütülmüş/).first()).toBeVisible()
+})
 })

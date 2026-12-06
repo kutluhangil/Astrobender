@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 test('service worker registers and activates', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
 
   const active = await page.evaluate(async () => {
@@ -13,7 +13,7 @@ test('service worker registers and activates', async ({ page }) => {
 })
 
 test('offline banner appears and clears with connectivity', async ({ page, context }) => {
-  await page.goto('/')
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
   await expect(page.getByRole('status').filter({ hasText: /Çevrimdışı/ })).toHaveCount(0)
 
@@ -25,7 +25,7 @@ test('offline banner appears and clears with connectivity', async ({ page, conte
 })
 
 test('a viewed texture is cached and reused offline', async ({ page, context }) => {
-  await page.goto('/')
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
 
   // The very first navigation in a fresh browser context is never
@@ -85,7 +85,7 @@ test('a viewed texture is cached and reused offline', async ({ page, context }) 
 })
 
 test('prepare-for-offline downloads and caches every texture', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
   await page.getByRole('button', { name: /Çevrimdışı için hazırla/ }).click()
   await expect(page.getByText(/Çevrimdışı için hazır/)).toBeVisible({ timeout: 60_000 })
@@ -98,7 +98,7 @@ test('prepare-for-offline downloads and caches every texture', async ({ page }) 
 })
 
 test('core scene still works after going offline', async ({ page, context }) => {
-  await page.goto('/')
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
   await page.waitForFunction(async () => {
     if (!('serviceWorker' in navigator)) return false
@@ -130,7 +130,7 @@ test('offline range request against runtime-cached narration audio returns 206',
   page,
   context,
 }) => {
-  await page.goto('/')
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready
@@ -178,7 +178,7 @@ test('offline range request against runtime-cached narration audio returns 206',
 })
 
 test('cinematic tour narration is playable after an offline reload', async ({ page, context }) => {
-  await page.goto('/')
+  await page.goto('/#observatory')
   await expect(page.locator('canvas')).toBeVisible()
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready

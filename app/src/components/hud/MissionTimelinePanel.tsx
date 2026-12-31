@@ -1,4 +1,8 @@
 import { useState } from 'react'
+import {
+  ASTRONOMICAL_MOMENTS,
+  type AstronomicalMoment,
+} from '@/lib/astronomical-moments'
 import { LANDING_SITES } from '@/lib/landing-sites'
 import {
   NSSDCA_MASTER_CATALOG_URL,
@@ -12,6 +16,7 @@ import { pickLanguage, type UiLanguage } from '@/lib/ui-language'
 interface MissionTimelinePanelProps {
   language: UiLanguage
   onSelectEvent: (event: MissionEvent) => void
+  onSelectMoment?: (moment: AstronomicalMoment) => void
   onClose: () => void
 }
 
@@ -53,9 +58,11 @@ function formatEventDate(event: MissionEvent, language: UiLanguage): string {
 export default function MissionTimelinePanel({
   language,
   onSelectEvent,
+  onSelectMoment,
   onClose,
 }: MissionTimelinePanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [tab, setTab] = useState<'missions' | 'moments'>('missions')
   const t = (tr: string, en: string) => pickLanguage(language, tr, en)
   const decades = groupMissionEventsByDecade()
   const total = decades.reduce((sum, group) => sum + group.events.length, 0)
@@ -87,8 +94,88 @@ export default function MissionTimelinePanel({
           </button>
         </header>
 
+        {onSelectMoment && (
+          <div className="grid grid-cols-2 gap-1 border-b border-white/[0.07] p-1.5">
+            <button
+              type="button"
+              onClick={() => setTab('missions')}
+              className={`rounded-md px-2 py-1 font-mono text-[8.5px] transition-colors ${
+                tab === 'missions'
+                  ? 'bg-cyan-400/18 text-cyan-100 font-semibold'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              🕰️ {t(`Görev Tüneli (${total})`, `Missions (${total})`)}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('moments')}
+              className={`rounded-md px-2 py-1 font-mono text-[8.5px] transition-colors ${
+                tab === 'moments'
+                  ? 'bg-amber-400/18 text-amber-100 font-semibold'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              ✨ {t(`Zaman Kartları (${ASTRONOMICAL_MOMENTS.length})`, `Time Cards (${ASTRONOMICAL_MOMENTS.length})`)}
+            </button>
+          </div>
+        )}
+
         <div className="max-h-[44vh] overflow-y-auto p-3">
-          {decades.map((group) => (
+          {tab === 'moments' && onSelectMoment ? (
+            <div className="space-y-1.5">
+              {ASTRONOMICAL_MOMENTS.map((moment) => (
+                <div
+                  key={moment.id}
+                  className={`hud-tile p-2.5 ${
+                    selectedId === moment.id ? 'border-amber-300/50 bg-amber-400/[0.08]' : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(moment.id)
+                      onSelectMoment(moment)
+                    }}
+                    className="w-full text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10.5px] font-semibold text-amber-100">
+                        {moment.emoji} {language === 'tr' ? moment.titleTr : moment.titleEn}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[8px] text-cyan-300/80">
+                      {language === 'tr' ? moment.dateLabelTr : moment.dateLabelEn}
+                    </div>
+                    <p className="mt-1 text-[9.5px] leading-relaxed text-slate-300">
+                      {language === 'tr' ? moment.summaryTr : moment.summaryEn}
+                    </p>
+                  </button>
+                  <div className="mt-1.5 flex items-center justify-between border-t border-white/5 pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(moment.id)
+                        onSelectMoment(moment)
+                      }}
+                      className="font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200 hover:text-white"
+                    >
+                      {t('Simülasyonda aç →', 'Open in simulation →')}
+                    </button>
+                    <a
+                      href={moment.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono text-[8px] uppercase tracking-[0.14em] text-cyan-300/75 hover:text-cyan-200"
+                    >
+                      {t('Kaynak', 'Source')} ↗
+                    </a>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            decades.map((group) => (
             <div key={group.decade} className="mb-3 last:mb-0">
               <div className="mb-1.5 flex items-center gap-2">
                 <span className="font-mono text-[9px] font-semibold tabular-nums tracking-[0.16em] text-cyan-300/85">
@@ -142,7 +229,7 @@ export default function MissionTimelinePanel({
                 })}
               </ol>
             </div>
-          ))}
+          )))}
         </div>
 
         <footer className="border-t border-white/[0.07] px-3.5 py-2">

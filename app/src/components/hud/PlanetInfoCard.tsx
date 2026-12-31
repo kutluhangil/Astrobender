@@ -15,6 +15,7 @@ import {
   type CelestialPhysicalProfile,
 } from '@/lib/celestial-physical-profiles'
 import { findPlanetDef, type CelestialBodyId, type RingSystem } from '@/lib/planets'
+import { isTelescopeTargetSupported } from '@/lib/telescope-optics'
 import {
   SCALE_REFERENCE_AU,
   getLiveDistances,
@@ -69,6 +70,7 @@ interface PlanetInfoCardProps {
   /** Drives the scale ruler and the Earth terminator readout. */
   clock?: SimClock
   observer?: SkyObserver | null
+  onOpenTelescope?: (bodyId: CelestialBodyId) => void
 }
 
 /**
@@ -545,11 +547,13 @@ function BodyPanelContent({
   language,
   simTimeMs,
   observer,
+  onOpenTelescope,
 }: {
   bodyId: CelestialBodyId
   language: UiLanguage
   simTimeMs: number | null
   observer: SkyObserver | null
+  onOpenTelescope?: (bodyId: CelestialBodyId) => void
 }) {
   const entry = getCelestialEntry(bodyId)
   const fact = entry.fact
@@ -569,6 +573,17 @@ function BodyPanelContent({
       <SignatureRow metrics={getSignatureMetrics(bodyId, language)} />
       {simTimeMs !== null && (
         <LiveDistanceStrip bodyId={bodyId} timeMs={simTimeMs} language={language} />
+      )}
+
+      {onOpenTelescope && isTelescopeTargetSupported(bodyId) && (
+        <button
+          type="button"
+          onClick={() => onOpenTelescope(bodyId)}
+          className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-400/10 px-2.5 py-1.5 font-mono text-[9.5px] font-semibold text-cyan-100 transition-colors hover:bg-cyan-400/20"
+        >
+          <span>🔭</span>
+          <span>{t('Teleskop & Dürbün Okülerinden Bak', 'View Through Telescope Eyepiece')}</span>
+        </button>
       )}
 
       <p className="mt-2 px-0.5 text-[10.5px] leading-relaxed text-cyan-100/85">{funFact}</p>
@@ -660,6 +675,7 @@ export default function PlanetInfoCard({
   language = 'tr',
   clock,
   observer = null,
+  onOpenTelescope,
 }: PlanetInfoCardProps) {
   const simTimeMs = useSimulationTime(clock)
   const t = (tr: string, en: string) => pickLanguage(language, tr, en)
@@ -696,6 +712,7 @@ export default function PlanetInfoCard({
                   language={language}
                   simTimeMs={simTimeMs}
                   observer={observer}
+                  onOpenTelescope={onOpenTelescope}
                 />
               </div>
             )}
@@ -732,6 +749,7 @@ export default function PlanetInfoCard({
                 language={language}
                 simTimeMs={simTimeMs}
                 observer={observer}
+                onOpenTelescope={onOpenTelescope}
               />
             </div>
           </div>

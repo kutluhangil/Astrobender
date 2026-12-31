@@ -6,6 +6,10 @@ import {
   computeInterplanetaryTransfer,
 } from '@/lib/interplanetary-transfer'
 import type { PlanetaryBodyId } from '@/lib/orbital-mechanics'
+import {
+  LIGHT_PULSE_PRESETS,
+  type LightPulseEndpointId,
+} from '@/lib/light-pulse'
 import { pickLanguage, type UiLanguage } from '@/lib/ui-language'
 
 interface TransferCalculatorPanelProps {
@@ -16,6 +20,11 @@ interface TransferCalculatorPanelProps {
   onChangePair: (from: PlanetaryBodyId, to: PlanetaryBodyId) => void
   onToggleArc: (visible: boolean) => void
   onJumpToWindow: (timeMs: number) => void
+  onLaunchLightPulse?: (
+    from: LightPulseEndpointId,
+    to: LightPulseEndpointId,
+    timeScale?: number,
+  ) => void
   onClose: () => void
   language?: UiLanguage
 }
@@ -41,6 +50,7 @@ export default function TransferCalculatorPanel({
   onChangePair,
   onToggleArc,
   onJumpToWindow,
+  onLaunchLightPulse,
   onClose,
   language = 'tr',
 }: TransferCalculatorPanelProps) {
@@ -225,6 +235,41 @@ export default function TransferCalculatorPanel({
             {t('Pencereye git →', 'Jump to window →')}
           </button>
         </div>
+
+        {onLaunchLightPulse && (
+          <div className="rounded-xl border border-amber-300/25 bg-amber-400/[0.05] p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[8px] uppercase tracking-[0.16em] text-amber-200/85">
+                ⚡ {t('Gerçek Zamanlı Işık Hızı Sinyali (c)', 'Real-Time Light-Speed Pulse (c)')}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onLaunchLightPulse(
+                  from as LightPulseEndpointId,
+                  safeTo as LightPulseEndpointId,
+                  transfer.lightSeconds < 30 ? 1 : transfer.lightSeconds < 1200 ? 60 : 600,
+                )
+              }
+              className="mt-1.5 w-full rounded-lg border border-amber-300/45 bg-amber-400/15 px-2.5 py-1.5 font-mono text-[9px] font-semibold text-amber-100 hover:bg-amber-400/25 transition-colors"
+            >
+              ⚡ {bodyName(from)} → {bodyName(safeTo)} {t('Foton Darbesi Gönder', 'Send Photon Pulse')}
+            </button>
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {LIGHT_PULSE_PRESETS.filter((p) => p.id !== 'earth-mars').map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => onLaunchLightPulse(preset.from, preset.to, preset.defaultTimeScale)}
+                  className="rounded border border-white/10 bg-black/35 px-1.5 py-0.5 font-mono text-[8px] text-slate-300 hover:border-amber-300/40 hover:text-amber-100"
+                >
+                  {language === 'tr' ? preset.labelTr : preset.labelEn}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <p className="font-mono text-[7.5px] leading-relaxed text-slate-500">
           {t(

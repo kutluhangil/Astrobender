@@ -34,6 +34,12 @@ import {
   type InterstellarVisitor,
 } from '@/lib/interstellar-visitors'
 import type { NearbyExoplanetSystem } from '@/lib/exoplanet-systems'
+import type {
+  LightPulseEndpointId,
+  LightPulseState,
+} from '@/lib/light-pulse'
+import type { AstronomicalMoment } from '@/lib/astronomical-moments'
+import { CELESTIAL_FACTS } from '@/lib/celestial-facts'
 import { useSimClock } from '@/hooks/useSimClock'
 import { useTleData } from '@/hooks/useTleData'
 import { usePropagator } from '@/hooks/usePropagator'
@@ -102,6 +108,7 @@ const TransferCalculatorPanel = lazy(() => import('@/components/hud/TransferCalc
 const ProbeInfoCard = lazy(() => import('@/components/hud/ProbeInfoCard'))
 const AboutAstrobenderModal = lazy(() => import('@/components/hud/AboutAstrobenderModal'))
 const ExoplanetExplorerModal = lazy(() => import('@/components/hud/ExoplanetExplorerModal'))
+const TelescopeEyepieceModal = lazy(() => import('@/components/hud/TelescopeEyepieceModal'))
 const FallbackTable = lazy(() => import('@/components/FallbackTable'))
 
 const EARTH_R = 6371
@@ -195,6 +202,8 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   const [exoplanetModalOpen, setExoplanetModalOpen] = useState(false)
   const [exoplanetInitialId, setExoplanetInitialId] = useState<string>('trappist-1')
   const [nearbyStarsVisible, setNearbyStarsVisible] = useState(false)
+  const [telescopeBody, setTelescopeBody] = useState<CelestialBodyId | null>(null)
+  const [lightPulseState, setLightPulseState] = useState<LightPulseState | null>(null)
   const [cometsVisible, setCometsVisible] = useState(() => initialDeepLink.layers.includes('comets'))
   const [lagrangeVisible, setLagrangeVisible] = useState(() => initialDeepLink.layers.includes('lagrange'))
   const [missionTimelineOpen, setMissionTimelineOpen] = useState(() => initialDeepLink.layers.includes('timeline'))
@@ -1100,6 +1109,85 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     },
     [selectSat, uiLanguage],
   )
+
+  const handleLaunchLightPulse = useCallback(
+    (from: LightPulseEndpointId, to: LightPulseEndpointId, timeScale = 1) => {
+      const engine = engineRef.current
+      if (!engine) return
+      selectSat(null)
+      if (from === 'voyager1' || to === 'voyager1') {
+        setProbesVisible(true)
+      }
+      const next = engine.startLightPulse(from, to, clock.getTime(), timeScale)
+      setLightPulseState(next)
+      setLayersOpen(false)
+    },
+    [clock, selectSat],
+  )
+
+  const handleStopLightPulse = useCallback(() => {
+    engineRef.current?.stopLightPulse()
+    setLightPulseState(null)
+  }, [])
+
+  const handleChangeLightPulseScale = useCallback((scale: number) => {
+    engineRef.current?.setLightPulseTimeScale(scale)
+    const cur = engineRef.current?.getLightPulseState() ?? null
+    setLightPulseState(cur)
+  }, [])
+
+  const handleSelectAstronomicalMoment = useCallback(
+    (moment: AstronomicalMoment) => {
+      selectSat(null)
+      setSelectedProbe(null)
+      setSelectedMessier(null)
+      clock.setTime(moment.timestampMs)
+      clock.setSpeed(moment.recommendedSpeed)
+
+      if (moment.action === 'apophis-flyby') {
+        setInterstellarVisible(true)
+        setFocusBody('earth')
+        engineRef.current?.setInterstellarVisible(true)
+        engineRef.current?.focusApophis2029Flyby()
+      } else if (moment.action === 'solar-eclipse') {
+        handleSelectBody('earth')
+        engineRef.current?.setEclipseShadowVisible(true, moment.timestampMs)
+        setEclipseShadowActive(true)
+      } else if (moment.action === 'interstellar') {
+        setInterstellarVisible(true)
+        engineRef.current?.setInterstellarVisible(true)
+        handleSelectBody('sun')
+      } else if (moment.action === 'grand-tour') {
+        setPlanetaryOrbitsVisible(true)
+        engineRef.current?.setPlanetaryOrbitsVisible(true)
+        handleSelectBody('sun')
+      } else if (moment.action === 'probe-milestone') {
+        setProbesVisible(true)
+        engineRef.current?.setProbesVisible(true)
+        handleSelectBody(moment.targetBody)
+      } else {
+        handleSelectBody(moment.targetBody)
+      }
+
+      setMissionTimelineOpen(false)
+      setLayersOpen(false)
+      setSearchNotice(
+        uiLanguage === 'tr'
+          ? `${moment.emoji} ${moment.titleTr} (${moment.dateLabelTr}) sahneye yüklendi.`
+          : `${moment.emoji} ${moment.titleEn} (${moment.dateLabelEn}) loaded.`,
+      )
+    },
+    [clock, handleSelectBody, selectSat, uiLanguage],
+  )
+
+  useEffect(() => {
+    if (!lightPulseState?.active) return
+    const id = window.setInterval(() => {
+      const next = engineRef.current?.getLightPulseState() ?? null
+      setLightPulseState(next)
+    }, 100)
+    return () => window.clearInterval(id)
+  }, [lightPulseState?.active])
 
   const handleSearchResult = useCallback((result: UnifiedSearchResult) => {
     setSearchNotice(null)
@@ -2023,6 +2111,80 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
         </div>
       )}
 
+      {lightPulseState && (
+        <div
+          data-hud-surface
+          role="status"
+          aria-live="polite"
+          className="pointer-events-auto fixed left-1/2 top-[76px] z-30 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-amber-300/45 bg-[#110d05]/92 px-3.5 py-2 font-mono text-[10px] text-amber-100 shadow-[0_0_26px_rgba(251,191,36,0.22)] backdrop-blur-xl"
+        >
+          <span>⚡</span>
+          <span className="font-semibold text-white">
+            {(() => {
+              const epLabel = (id: LightPulseEndpointId) => {
+                if (id === 'voyager1') return 'Voyager 1'
+                const f = CELESTIAL_FACTS[id as CelestialBodyId]
+                return f ? (uiLanguage === 'tr' ? f.nameTr : f.name) : id
+              }
+              return `${epLabel(lightPulseState.from)} → ${epLabel(lightPulseState.to)}`
+            })()}
+          </span>
+          <span className="tabular-nums text-amber-200">
+            {lightPulseState.totalLightSeconds < 120
+              ? `${lightPulseState.elapsedLightSeconds.toFixed(2)} / ${lightPulseState.totalLightSeconds.toFixed(2)} ${t('sn', 's')}`
+              : lightPulseState.totalLightSeconds < 7200
+                ? `${(lightPulseState.elapsedLightSeconds / 60).toFixed(1)} / ${(lightPulseState.totalLightSeconds / 60).toFixed(1)} ${t('dk', 'min')}`
+                : `${(lightPulseState.elapsedLightSeconds / 3600).toFixed(2)} / ${(lightPulseState.totalLightSeconds / 3600).toFixed(2)} ${t('sa', 'h')}`}
+          </span>
+          <span className="hidden text-[9px] tabular-nums text-slate-300 sm:inline">
+            {Math.round(lightPulseState.traveledKm).toLocaleString()} km
+          </span>
+          {lightPulseState.arrived && (
+            <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[8.5px] font-semibold text-emerald-200">
+              {t('ULAŞTI', 'ARRIVED')}
+            </span>
+          )}
+          <div className="flex items-center gap-1">
+            {([1, 60, 600] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => handleChangeLightPulseScale(s)}
+                className={`rounded border px-1.5 py-0.5 text-[8.5px] ${
+                  lightPulseState.timeScale === s
+                    ? 'border-amber-300/60 bg-amber-400/25 text-white'
+                    : 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                }`}
+              >
+                {s}×
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() =>
+                handleLaunchLightPulse(
+                  lightPulseState.from,
+                  lightPulseState.to,
+                  lightPulseState.timeScale,
+                )
+              }
+              aria-label={t('Işık darbesini yeniden gönder', 'Resend light pulse')}
+              className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[9px] text-amber-200 hover:bg-white/15"
+            >
+              ↻
+            </button>
+            <button
+              type="button"
+              onClick={handleStopLightPulse}
+              aria-label={t('Işık darbesini kapat', 'Close light pulse')}
+              className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[9px] text-slate-300 hover:bg-white/15"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       {earthObservatoryOpen && (
         <div className="fixed bottom-[92px] left-3 right-3 z-40 md:absolute md:bottom-7 md:left-auto md:right-7 md:z-40">
           <LazyPanelBoundary language={uiLanguage} label={t('Dünya Gözlemevi', 'Earth Observatory')} onClose={() => setEarthObservatoryOpen(false)}>
@@ -2107,6 +2269,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
               onChangePair={(from, to) => setTransferPair({ from, to })}
               onToggleArc={handleToggleTransferArc}
               onJumpToWindow={handleJumpToTransferWindow}
+              onLaunchLightPulse={handleLaunchLightPulse}
               onClose={() => setTransferOpen(false)}
               language={uiLanguage}
             />
@@ -2301,6 +2464,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
                 clock={clock}
                 observer={skywatchLocation.observer}
                 compact={nasaDataOpen || earthObservatoryOpen || smallBodiesOpen || missionTimelineOpen || transferOpen}
+                onOpenTelescope={(id) => setTelescopeBody(id)}
                 onClose={() => setBodyInfoOpen(false)}
               />
             </div>
@@ -2312,6 +2476,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
               language={uiLanguage}
               clock={clock}
               observer={skywatchLocation.observer}
+              onOpenTelescope={(id) => setTelescopeBody(id)}
               mobileExpanded={mobilePlanetInfoOpen}
               onMobileToggle={() => setMobilePlanetInfoOpen(false)}
             />
@@ -2334,6 +2499,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
             <MissionTimelinePanel
               language={uiLanguage}
               onSelectEvent={handleSelectMissionEvent}
+              onSelectMoment={handleSelectAstronomicalMoment}
               onClose={() => setMissionTimelineOpen(false)}
             />
           </LazyPanelBoundary>
@@ -2387,6 +2553,17 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
             language={uiLanguage}
             onAimSky={handleAimExoplanetSky}
             onClose={() => setExoplanetModalOpen(false)}
+          />
+        </LazyPanelBoundary>
+      )}
+
+      {telescopeBody && (
+        <LazyPanelBoundary language={uiLanguage} label={t('Teleskop Oküleri', 'Telescope Eyepiece')} onClose={() => setTelescopeBody(null)}>
+          <TelescopeEyepieceModal
+            initialBodyId={telescopeBody}
+            simTimeMs={clock.getTime()}
+            language={uiLanguage}
+            onClose={() => setTelescopeBody(null)}
           />
         </LazyPanelBoundary>
       )}

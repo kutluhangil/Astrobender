@@ -73,6 +73,12 @@ import {
   type NearbyStarsSkyRuntime,
 } from './exoplanet-systems'
 import {
+  createLightPulseRuntime,
+  type LightPulseEndpointId,
+  type LightPulseRuntime,
+  type LightPulseState,
+} from './light-pulse'
+import {
   getLagrangePoints,
   getLagrangeScenePosition,
   sampleTrojanCloud,
@@ -1021,6 +1027,7 @@ export class GlobeEngine {
   private heliosphere: HeliosphereRuntime
   private interstellarLayer: InterstellarLayerRuntime
   private nearbyStarsSky: NearbyStarsSkyRuntime | null = null
+  private lightPulse: LightPulseRuntime
   private solarCmeWave: SolarCmeWaveRuntime
   private liveKpIndex = 2.5
   private cmeImpactBoost = 0
@@ -1504,6 +1511,8 @@ export class GlobeEngine {
     this.scene.add(this.cometGroup)
     this.interstellarLayer = createInterstellarLayer()
     this.scene.add(this.interstellarLayer.group)
+    this.lightPulse = createLightPulseRuntime()
+    this.scene.add(this.lightPulse.group)
     this.lagrangeGroup = this.makeLagrangePoints()
     this.lagrangeGroup.visible = false
     this.scene.add(this.lagrangeGroup)
@@ -3176,6 +3185,7 @@ export class GlobeEngine {
     )
     this.heliosphere.update(nowS, this.sun.position, this.reducedMotion)
     this.interstellarLayer.update(simMs, this.sun.position, nowS, this.reducedMotion)
+    this.lightPulse.update(dtS, (id, out) => this.resolveLightPulseEndpoint(id, simMs, out))
 
     // Mutual Earth–Moon angular-disc eclipse occluders + phase-dependent Earthshine.
     ;(this.earthMat.uniforms.uOccluders.value as THREE.Vector4[])[0].set(
@@ -4586,6 +4596,90 @@ export class GlobeEngine {
     this.controls.target.set(0, 0, 0)
     this.camera.position.set(-8.5, -10.5, 8.2)
     this.controls.update()
+  }
+
+  private resolveLightPulseEndpoint(
+    id: LightPulseEndpointId,
+    simMs: number,
+    out: THREE.Vector3,
+  ): boolean {
+    if (id === 'earth') {
+      out.set(0, 0, 0)
+      return true
+    }
+    if (id === 'sun') {
+      out.copy(this.sun.position)
+      return true
+    }
+    if (id === 'moon') {
+      out.copy(this.moon.position)
+      return true
+    }
+    if (id === 'voyager1') {
+      const helioAu = getProbeHeliocentricAu('voyager1', simMs)
+      if (helioAu) {
+        const c = compressHeliocentricPosition(helioAu)
+        out.set(this.sun.position.x + c.x, this.sun.position.y + c.y, this.sun.position.z + c.z)
+        return true
+      }
+      const c = compressHeliocentricPosition({ x: -45, y: -152, z: 48 })
+      out.set(this.sun.position.x + c.x, this.sun.position.y + c.y, this.sun.position.z + c.z)
+      return true
+    }
+    const info = this.getTargetBodyInfo(id)
+    if (!info) return false
+    info.mesh.getWorldPosition(out)
+    return true
+  }
+
+  startLightPulse(
+    from: LightPulseEndpointId,
+    to: LightPulseEndpointId,
+    simMs: number,
+    timeScale = 1,
+  ): LightPulseState {
+    if (this.surfaceView) this.exitSurfaceView(false)
+    if (this.cupolaView) this.exitCupolaView(false)
+    if (from === 'voyager1' || to === 'voyager1') {
+      this.setProbesVisible(true)
+    }
+    const state = this.lightPulse.start(from, to, simMs, timeScale)
+
+    // Frame the midpoint between both bodies so the pulse flight is immediately visible
+    const pA = new THREE.Vector3()
+    const pB = new THREE.Vector3()
+    if (
+      this.resolveLightPulseEndpoint(from, simMs, pA) &&
+      this.resolveLightPulseEndpoint(to, simMs, pB)
+    ) {
+      const mid = pA.clone().add(pB).multiplyScalar(0.5)
+      const span = Math.max(8, pA.distanceTo(pB))
+      const axis = pB.clone().sub(pA).normalize()
+      const side = new THREE.Vector3().crossVectors(axis, Z_AXIS)
+      if (side.lengthSq() < 1e-4) side.set(1, 0, 0)
+      else side.normalize()
+      this.flyToActive = false
+      this.hasLastFocusPos = false
+      this.controls.target.copy(mid)
+      this.camera.position
+        .copy(mid)
+        .addScaledVector(side, span * 0.95)
+        .addScaledVector(Z_AXIS, span * 0.45)
+      this.controls.update()
+    }
+    return state
+  }
+
+  setLightPulseTimeScale(scale: number) {
+    this.lightPulse.setTimeScale(scale)
+  }
+
+  stopLightPulse() {
+    this.lightPulse.stop()
+  }
+
+  getLightPulseState(): LightPulseState | null {
+    return this.lightPulse.getState()
   }
 
   /**

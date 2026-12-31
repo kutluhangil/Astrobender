@@ -75,6 +75,7 @@ export type SourceDatasetId =
   | 'heliosphere'
   | 'interstellar-visitors'
   | 'exoplanet-systems'
+  | 'astronomical-moments'
 
 export interface SourceDataset {
   id: SourceDatasetId
@@ -288,6 +289,15 @@ const DATASETS: SourceDataset[] = [
     verifiedAt: '2026-12-31',
     maxAgeDays: 365,
     why: 'NASA Exoplanet Archive and Agol et al. (2021) TRAPPIST-1 orbital parameters are reviewed yearly for newly validated planets.',
+  },
+  {
+    id: 'astronomical-moments',
+    labelTr: 'Seçkin astronomik anlar ve zaman kartları',
+    labelEn: 'Curated astronomical moments & time cards',
+    sourceUrl: 'https://eclipse.gsfc.nasa.gov/SEdecade/SEdecade2021.html',
+    verifiedAt: '2026-12-31',
+    maxAgeDays: 365,
+    why: 'Curated eclipse, flyby, and planetary alignment timestamps come from NASA GSFC, ESA, and JPL SBDB tables.',
   },
 ]
 

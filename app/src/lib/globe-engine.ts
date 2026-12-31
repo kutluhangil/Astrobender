@@ -49,8 +49,9 @@ import { getProbeHeliocentricAu, getProbeTrajectoryAu } from './probe-ephemeris'
 import { MOON_SCENE_RADIUS, SUN_SCENE_RADIUS } from './scene-scale'
 import { DEEP_SPACE_PROBES, type DeepSpaceProbe } from './probes'
 import { CONSTELLATIONS } from './constellations'
-import { buildStarFieldBuffers } from './star-catalog'
+import { buildStarFieldBuffers, starMagnitude } from './star-catalog'
 import { buildDeepFieldStarBuffers } from './deep-field-stars'
+import { createDeepSpaceSkyDome, type DeepSpaceSkyDome } from './deep-space-sky'
 import { createJupiterRing, type JupiterRingRuntime } from './jupiter-ring'
 import {
   createSunEffects,
@@ -514,18 +515,29 @@ const STAR_VERT = /* glsl */ `
   #include <logdepthbuf_pars_vertex>
 attribute float aSize;
 attribute float aPhase;
+attribute float aSpike;
+attribute float aGain;
 uniform float uPixelRatio;
 uniform float uSizeScale;
+uniform float uIsLight;
 varying vec3 vColour;
 varying float vPhase;
+varying float vSpike;
+varying float vGain;
 void main() {
   vColour = color;
   vPhase = aPhase;
+  vSpike = aSpike;
+  vGain = aGain;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   // No size attenuation: the celestial sphere is a fixed shell around the
   // camera, so a star must not swell as the camera drifts toward it.
-  gl_PointSize = aSize * uSizeScale * uPixelRatio;
+  // First-magnitude stars expand slightly in dark mode so optical diffraction
+  // spikes taper smoothly to zero inside the sprite quad.
+  float darkPx = clamp((aSize * uSizeScale + aSpike * 10.0) * uPixelRatio, 1.0, 44.0);
+  float lightPx = aSize * uSizeScale * uPixelRatio;
+  gl_PointSize = mix(darkPx, lightPx, step(0.5, uIsLight));
   #include <logdepthbuf_vertex>
 }
 `
@@ -536,29 +548,42 @@ uniform vec3 uTint;
 uniform float uOpacity;
 uniform float uTime;
 uniform float uTwinkle;
+uniform float uExposure;
 uniform float uIsLight;
 varying vec3 vColour;
 varying float vPhase;
+varying float vSpike;
+varying float vGain;
 void main() {
 #include <logdepthbuf_fragment>
+  vec2 uv = gl_PointCoord - vec2(0.5);
+  float d2 = dot(uv, uv);
+  if (d2 > 0.25) discard;
   if (uIsLight > 0.5) {
-    vec2 offset = gl_PointCoord - vec2(0.5);
-    float radius = length(offset);
-    if (radius > 0.5) discard;
+    float radius = sqrt(d2);
     float edge = 1.0 - smoothstep(0.32, 0.5, radius);
     gl_FragColor = vec4(vColour * uTint, uOpacity * edge);
     return;
   }
-  vec2 offset = (gl_PointCoord - vec2(0.5)) * 2.0;
-  float r = length(offset);
-  if (r > 1.0) discard;
-  float core = exp(-r * r * 18.0);
-  float halo = exp(-r * r * 3.8) * 0.42;
-  float mask = smoothstep(1.0, 0.65, r);
+  float r = sqrt(d2);
+  // Crisp Airy PSF core + delicate optical halo; steady in vacuum (uTwinkle = 0).
+  float core = exp(-d2 * 78.0);
+  float halo = exp(-d2 * 16.0) * 0.24;
+  float outer = exp(-r * 10.0) * 0.06;
+  // Delicate 4-axis optical diffraction spikes reserved for brightest 1st-mag stars.
+  float spikeH = exp(-abs(uv.y) * 58.0) * exp(-abs(uv.x) * 7.2);
+  float spikeV = exp(-abs(uv.x) * 58.0) * exp(-abs(uv.y) * 7.2);
+  float spikes = (spikeH + spikeV) * vSpike * 0.42;
+
   float twinkle = mix(1.0, 0.88 + 0.12 * sin(uTime * (0.9 + vPhase * 1.4) + vPhase * 62.8318), uTwinkle);
-  vec3 col = mix(vColour, vec3(1.0), core * 0.78) * uTint;
-  float alpha = (core + halo) * mask * uOpacity;
-  gl_FragColor = vec4(col * (core + halo) * twinkle * mask * uOpacity, alpha);
+  float psf = (core + halo + outer + spikes) * twinkle;
+  float energy = psf * vGain * uExposure * uOpacity;
+  if (energy < 0.0025) discard;
+
+  // Bright star cores desaturate naturally toward white while outer halo & spikes
+  // retain their physical Johnson B-V spectral chromaticity.
+  vec3 col = mix(vColour, vec3(1.0), clamp(core * 0.65, 0.0, 0.80)) * uTint;
+  gl_FragColor = vec4(col * energy, clamp(energy, 0.0, 1.0));
 }
 `
 
@@ -575,7 +600,7 @@ void main() {
   vPhase = aPhase;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = aSize * uPixelRatio;
+  gl_PointSize = clamp(aSize * uPixelRatio, 1.0, 6.0);
   #include <logdepthbuf_vertex>
 }
 `
@@ -584,20 +609,20 @@ const DEEP_STAR_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 uniform float uTime;
 uniform float uTwinkle;
+uniform float uExposure;
 varying vec3 vColour;
 varying float vPhase;
 void main() {
 #include <logdepthbuf_fragment>
-  vec2 offset = (gl_PointCoord - vec2(0.5)) * 2.0;
-  float r = length(offset);
-  if (r > 1.0) discard;
-  float core = exp(-r * r * 18.0);
-  float halo = exp(-r * r * 3.8) * 0.42;
-  float mask = smoothstep(1.0, 0.65, r);
+  vec2 uv = gl_PointCoord - vec2(0.5);
+  float d2 = dot(uv, uv);
+  if (d2 > 0.25) discard;
+  float core = exp(-d2 * 84.0);
+  float halo = exp(-d2 * 22.0) * 0.18;
   float twinkle = mix(1.0, 0.88 + 0.12 * sin(uTime * (0.85 + vPhase * 1.5) + vPhase * 62.8318), uTwinkle);
-  vec3 col = mix(vColour, vec3(1.0), core * 0.78);
-  float intensity = (core + halo) * twinkle * mask * 0.92;
-  gl_FragColor = vec4(col * intensity, (core + halo) * mask);
+  vec3 col = mix(vColour, vec3(1.0), core * 0.55);
+  float intensity = (core + halo) * twinkle * uExposure * 0.90;
+  gl_FragColor = vec4(col * intensity, clamp(intensity, 0.0, 1.0));
 }
 `
 
@@ -854,6 +879,10 @@ export class GlobeEngine {
   private starsMat: THREE.ShaderMaterial | null = null
   private deepFieldStars: THREE.Points | null = null
   private deepFieldStarsMat: THREE.ShaderMaterial | null = null
+  private deepSpaceSky: DeepSpaceSkyDome | null = null
+  private skyExposure = 1.0
+  private starExposure = 1.0
+  private lastExposureReal = 0
   private skyGroup: THREE.Group | null = null
   public currentTheme: 'dark' | 'light' = 'dark'
   public isCinematicTourActive: boolean = false
@@ -1232,9 +1261,11 @@ export class GlobeEngine {
     // source in the background exhausts the WebGL texture budget on long sessions;
     // distant bodies keep their lightweight procedural preview until selected.
 
-    // Stars and the constellation figures drawn over them are one celestial
-    // sphere, so they share a group and move together with the camera.
+    // Stars, Milky Way sky dome, and constellation figures share one celestial
+    // shell that rides with the camera at infinity without parallax.
     this.skyGroup = new THREE.Group()
+    this.deepSpaceSky = createDeepSpaceSkyDome()
+    this.skyGroup.add(this.deepSpaceSky.mesh)
     this.skyGroup.add(this.makeStars())
     this.deepFieldStars = this.makeDeepFieldStars()
     this.skyGroup.add(this.deepFieldStars)
@@ -1816,15 +1847,24 @@ export class GlobeEngine {
    */
   private makeStars(): THREE.Points {
     const { positions, colours, sizes } = buildStarFieldBuffers()
-    const phases = new Float32Array(sizes.length)
-    for (let i = 0; i < sizes.length; i++) {
+    const count = sizes.length
+    const phases = new Float32Array(count)
+    const spikes = new Float32Array(count)
+    const gains = new Float32Array(count)
+    for (let i = 0; i < count; i++) {
       phases[i] = (i * 0.61803398875) % 1
+      const mag = starMagnitude(i)
+      spikes[i] = mag < 1.65 ? Math.min(1, Math.max(0.12, (1.65 - mag) / 3.1)) : 0
+      const flux = Math.pow(2.512, 2.4 - mag)
+      gains[i] = Math.min(1.85, Math.max(0.42, 0.38 + Math.log1p(flux * 0.48) * 0.48))
     }
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
     geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1))
     geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1))
+    geometry.setAttribute('aSpike', new THREE.BufferAttribute(spikes, 1))
+    geometry.setAttribute('aGain', new THREE.BufferAttribute(gains, 1))
 
     const material = new THREE.ShaderMaterial({
       uniforms: {
@@ -1832,7 +1872,9 @@ export class GlobeEngine {
         uTint: { value: new THREE.Color(0xffffff) },
         uOpacity: { value: DARK_SKY_STAR_OPACITY },
         uTime: { value: 0 },
-        uTwinkle: { value: this.reducedMotion ? 0 : 1 },
+        // Stars do not twinkle in the vacuum of space (no atmospheric scintillation).
+        uTwinkle: { value: 0 },
+        uExposure: { value: 1 },
         uSizeScale: { value: 2.1 },
         uIsLight: { value: 0 },
       },
@@ -1862,7 +1904,8 @@ export class GlobeEngine {
       uniforms: {
         uPixelRatio: { value: this.renderer.getPixelRatio() },
         uTime: { value: 0 },
-        uTwinkle: { value: this.reducedMotion ? 0 : 1 },
+        uTwinkle: { value: 0 },
+        uExposure: { value: 1 },
       },
       vertexShader: DEEP_STAR_VERT,
       fragmentShader: DEEP_STAR_FRAG,
@@ -1876,6 +1919,74 @@ export class GlobeEngine {
     const points = new THREE.Points(geometry, material)
     points.frustumCulled = false
     return points
+  }
+
+  /**
+   * Photographic camera auto-exposure for the deep-space background: looking
+   * near the bright AM0 Sun or tightly framing a sunlit planet gently lowers
+   * Milky Way & starlight gain, matching real orbital photography while keeping
+   * stars crisp and legible throughout deep space.
+   */
+  private updateDeepSpaceExposure(realNowMs: number) {
+    const dt =
+      this.lastExposureReal > 0
+        ? Math.min(0.1, Math.max(0.001, (realNowMs - this.lastExposureReal) * 0.001))
+        : 0.016
+    this.lastExposureReal = realNowMs
+
+    // Sun direction from camera (also drives ecliptic Zodiacal Light on sky dome).
+    this.tmpVec1.copy(this.sun.position).sub(this.camera.position)
+    const sunDist = this.tmpVec1.length()
+    let glare = 0
+    if (sunDist > 1e-3) {
+      this.tmpVec1.divideScalar(sunDist)
+      this.camera.getWorldDirection(this.tmpVec2)
+      const sunAlign = Math.max(0, this.tmpVec2.dot(this.tmpVec1))
+      const sunProximity = Math.min(1.35, Math.max(0.4, 150 / Math.max(sunDist, 25)))
+      glare = Math.pow(sunAlign, 5.0) * 0.56 * sunProximity
+    } else {
+      this.tmpVec1.set(1, 0, 0)
+    }
+
+    // Close sunlit planetary disc subtly compresses faint background sky.
+    if (this.focusTarget !== 'sun') {
+      const targetInfo = this.getTargetBodyInfo(this.focusTarget)
+      if (targetInfo) {
+        targetInfo.mesh.getWorldPosition(this.tmpVec3)
+        this.tmpVec4.copy(this.tmpVec3).sub(this.camera.position)
+        const bodyDist = this.tmpVec4.length()
+        if (bodyDist > 1e-3) {
+          const angularFill = Math.min(0.68, targetInfo.radius / Math.max(bodyDist, targetInfo.radius))
+          // Stronger exposure compression on the sunlit hemisphere than the night side.
+          this.tmpVec2.copy(this.sun.position).sub(this.tmpVec3)
+          const sunBodyLen = this.tmpVec2.length()
+          let dayView = 0.45
+          if (sunBodyLen > 1e-3) {
+            const sunDotCam =
+              (this.tmpVec2.x * -this.tmpVec4.x +
+                this.tmpVec2.y * -this.tmpVec4.y +
+                this.tmpVec2.z * -this.tmpVec4.z) /
+              (sunBodyLen * bodyDist)
+            dayView = Math.min(1, Math.max(0, (sunDotCam + 0.35) / 1.0))
+          }
+          glare = Math.max(glare, angularFill * 0.62 * dayView)
+        }
+      }
+    }
+
+    const targetStarExp = Math.min(1.0, Math.max(0.54, 1.0 - glare * 0.48))
+    const targetSkyExp = Math.min(1.0, Math.max(0.26, 1.0 - glare * 0.72))
+    const damp = this.reducedMotion ? 1.0 : 1.0 - Math.exp(-3.4 * dt)
+    this.starExposure += (targetStarExp - this.starExposure) * damp
+    this.skyExposure += (targetSkyExp - this.skyExposure) * damp
+
+    this.deepSpaceSky?.update(this.tmpVec1, this.skyExposure)
+    if (this.starsMat) {
+      this.starsMat.uniforms.uExposure.value = this.starExposure
+    }
+    if (this.deepFieldStarsMat) {
+      this.deepFieldStarsMat.uniforms.uExposure.value = this.skyExposure
+    }
   }
 
   /**
@@ -2507,18 +2618,15 @@ export class GlobeEngine {
     this.earthMat.uniforms.uCloudOffset.value =
       (((this.clouds.rotation.z - this.earth.rotation.z) / (Math.PI * 2)) % 1 + 1) % 1
     const nowS = performance.now() * 0.001
-    const twinkleEnabled = this.reducedMotion ? 0 : 1
     this.earthMat.uniforms.uTime.value = nowS
     this.moonMat.uniforms.uTime.value = nowS
     this.sunMat.uniforms.uTime.value = nowS
     ;(this.sunCorona.material as THREE.ShaderMaterial).uniforms.uTime.value = nowS
     if (this.starsMat) {
       this.starsMat.uniforms.uTime.value = nowS
-      this.starsMat.uniforms.uTwinkle.value = twinkleEnabled
     }
     if (this.deepFieldStarsMat) {
       this.deepFieldStarsMat.uniforms.uTime.value = nowS
-      this.deepFieldStarsMat.uniforms.uTwinkle.value = twinkleEnabled
     }
     const planetPositions = getGeocentricScenePositions(simMs)
     this.updateSun(simMs, planetPositions.sun)
@@ -2779,6 +2887,7 @@ export class GlobeEngine {
       this.currentTheme,
       this.reducedMotion,
     )
+    this.updateDeepSpaceExposure(performance.now())
     this.anchorSky()
     this.composer.render()
     this.monitorPerf(performance.now())
@@ -3103,6 +3212,7 @@ export class GlobeEngine {
       // Cool daylight space keeps planet texture contrast while making the scene readable.
       this.scene.background = new THREE.Color(0xe8f1f6)
       this.renderer.setClearColor(0xe8f1f6, 1)
+      if (this.deepSpaceSky) this.deepSpaceSky.mesh.visible = false
       if (this.deepFieldStars) this.deepFieldStars.visible = false
       if (this.starsMat) {
         // Star colours are multiplied down to a dark slate so the real sky
@@ -3126,6 +3236,7 @@ export class GlobeEngine {
       // Deep Dark Space Theme
       this.scene.background = null
       this.renderer.setClearColor(0x000000, 1)
+      if (this.deepSpaceSky) this.deepSpaceSky.mesh.visible = true
       if (this.deepFieldStars) this.deepFieldStars.visible = true
       if (this.starsMat) {
         this.starsMat.uniforms.uTint.value.setHex(0xffffff)

@@ -31,7 +31,7 @@ void main() {
   vec3 viewDir = normalize(cameraPosition - vPosW);
   vec3 halfDir = normalize(uSunDir + viewDir);
   float spec = pow(max(dot(n, halfDir), 0.0), 28.0) * uSpecStrength * step(0.01, lit);
-  vec3 col = uBaseColor * (0.24 + 0.86 * lit) + vec3(1.0, 0.96, 0.88) * spec;
+  vec3 col = uBaseColor * (0.24 + 0.86 * lit) + vec3(1.0, 0.99, 0.98) * spec;
   gl_FragColor = vec4(min(col, vec3(0.92)), 1.0);
 }
 `

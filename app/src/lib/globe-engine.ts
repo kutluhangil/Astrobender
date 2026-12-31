@@ -52,7 +52,12 @@ import { CONSTELLATIONS } from './constellations'
 import { buildStarFieldBuffers } from './star-catalog'
 import { buildDeepFieldStarBuffers } from './deep-field-stars'
 import { createJupiterRing, type JupiterRingRuntime } from './jupiter-ring'
-import { createSunEffects, type SunEffectsRuntime } from './sun-effects'
+import {
+  createSunEffects,
+  createSunInnerCoronaMaterial,
+  createSunPhotosphereMaterial,
+  type SunEffectsRuntime,
+} from './sun-effects'
 import { createSpacecraftModel } from './spacecraft-models'
 import {
   createSaturnRing,
@@ -404,13 +409,14 @@ void main() {
   vec3 col = dayT * lit * 0.78 * cloudShadow + dayT * 0.02;
   col += nightT * (1.0 - dayMix) * 0.85;
 
-  // Specular Ocean Sun Reflection
+  // Specular Ocean Sun Reflection (AM0 pure white sunlight, reddened only at twilight grazing angles)
   float specMask = texture2D(uSpec, vUv).r;
   vec3 v = normalize(cameraPosition - vPosW);
   vec3 h = normalize(uSunDir + v);
   float specAmount = pow(max(dot(n, h), 0.0), 42.0) * specMask * dayMix * cloudShadow;
   float controlledSpec = min(specAmount, 0.35);
-  vec3 sunSpecColor = vec3(1.0, 0.95, 0.85) * controlledSpec * 0.48;
+  float twilightSpec = exp(-pow((sd - 0.025) / 0.13, 2.0));
+  vec3 sunSpecColor = mix(vec3(1.0, 0.99, 0.97), vec3(1.0, 0.72, 0.45), twilightSpec * 0.65) * controlledSpec * 0.48;
   col += sunSpecColor;
 
   // Rayleigh sunset twilight along terminator + atmosphere rim
@@ -1194,104 +1200,28 @@ export class GlobeEngine {
     this.moonOrbitLine.visible = false
     this.scene.add(this.moonOrbitLine)
 
-    // --- 8K 3D Sun Globe & Volumetric Corona Atmosphere ---
+    // --- Physical G2V (5,772 K AM0) White Sun Photosphere & Thomson K-Corona ---
     const sunMapTex = loader.load(`${import.meta.env.BASE_URL}textures/sun-map.jpg`)
     sunMapTex.colorSpace = THREE.SRGBColorSpace
     sunMapTex.anisotropy = 16
     const sunGeo = new THREE.SphereGeometry(SUN_SCENE_RADIUS, 64, 64)
     sunGeo.rotateX(Math.PI / 2)
 
-    this.sunMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uSunMap: { value: sunMapTex },
-        uTime: { value: 0 },
-      },
-      vertexShader: /* glsl */ `
-          #include <common>
-          #include <logdepthbuf_pars_vertex>
-        varying vec2 vUv;
-        varying vec3 vNormalW;
-        varying vec3 vPosW;
-        void main() {
-          vUv = uv;
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vPosW = wp.xyz;
-          vNormalW = normalize(mat3(modelMatrix) * normal);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <logdepthbuf_pars_fragment>
-        uniform sampler2D uSunMap;
-        uniform float uTime;
-        varying vec2 vUv;
-        varying vec3 vNormalW;
-        varying vec3 vPosW;
-
-        void main() {
-        #include <logdepthbuf_fragment>
-          vec2 uv = vUv;
-          uv.x += sin(uv.y * 35.0 + uTime * 0.6) * 0.0018;
-          uv.y += cos(uv.x * 35.0 + uTime * 0.6) * 0.0018;
-
-          vec3 texCol = texture2D(uSunMap, uv).rgb;
-          vec3 v = normalize(cameraPosition - vPosW);
-          float rim = 1.0 - max(dot(vNormalW, v), 0.0);
-          float coronaGlow = pow(rim, 2.0);
-
-          vec3 baseSun = texCol * 1.45 + vec3(0.25, 0.10, 0.0);
-          vec3 flareColor = vec3(1.0, 0.58, 0.18) * coronaGlow * 1.9;
-
-          gl_FragColor = vec4(baseSun + flareColor, 1.0);
-        }
-      `,
-    })
+    this.sunMat = createSunPhotosphereMaterial(sunMapTex)
     this.sun = new THREE.Mesh(sunGeo, this.sunMat)
     this.sunPoleQuat = createBodyPoleOrientation('sun', 7.25, false).poleQuat
     this.sun.quaternion.copy(this.sunPoleQuat)
     this.scene.add(this.sun)
 
-    // Volumetric Solar Corona Atmosphere Halo
-    const coronaGeo = new THREE.SphereGeometry(2.85, 64, 64)
-    const coronaMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 } },
-      vertexShader: /* glsl */ `
-          #include <common>
-          #include <logdepthbuf_pars_vertex>
-        varying vec3 vNormalW;
-        varying vec3 vPosW;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vPosW = wp.xyz;
-          vNormalW = normalize(mat3(modelMatrix) * normal);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <logdepthbuf_pars_fragment>
-        uniform float uTime;
-        varying vec3 vNormalW;
-        varying vec3 vPosW;
-        void main() {
-        #include <logdepthbuf_fragment>
-          vec3 v = normalize(cameraPosition - vPosW);
-          float intensity = pow(max(0.65 - dot(vNormalW, v), 0.0), 2.8);
-          float pulse = sin(uTime * 2.5) * 0.12 + 0.88;
-          gl_FragColor = vec4(1.0, 0.62, 0.20, 1.0) * intensity * 2.5 * pulse;
-        }
-      `,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      side: THREE.BackSide,
-      depthWrite: false,
-    })
+    // Pearlescent white Thomson K-Corona inner envelope
+    const coronaGeo = new THREE.SphereGeometry(SUN_SCENE_RADIUS * 1.18, 64, 64)
+    const coronaMat = createSunInnerCoronaMaterial()
     this.sunCorona = new THREE.Mesh(coronaGeo, coronaMat)
     this.sun.add(this.sunCorona)
 
     this.sunEffects = createSunEffects(SUN_SCENE_RADIUS)
     this.sun.add(this.sunEffects.prominenceGroup)
+    this.scene.add(this.sunEffects.coronaBillboard)
     this.scene.add(this.sunEffects.flareGroup)
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -3186,6 +3116,8 @@ export class GlobeEngine {
           this.starsMat.needsUpdate = true
         }
       }
+      this.sunMat.uniforms.uIsLight.value = 1
+      ;(this.sunCorona.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.22
       this.renderer.toneMappingExposure = 1.12
       this.bloom.radius = 0.16
       this.bloom.threshold = 1.35
@@ -3205,6 +3137,8 @@ export class GlobeEngine {
           this.starsMat.needsUpdate = true
         }
       }
+      this.sunMat.uniforms.uIsLight.value = 0
+      ;(this.sunCorona.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 1.0
       this.renderer.toneMappingExposure = 1.05
       this.bloom.radius = 0.42
       this.bloom.threshold = 1.15

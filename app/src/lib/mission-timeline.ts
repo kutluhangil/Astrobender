@@ -324,6 +324,41 @@ export const MISSION_EVENTS: readonly MissionEvent[] = [
     // NSSDCA has no record for this mission yet; NASA LRO located the lander.
     sourceUrl: 'https://www.nasa.gov/centers-and-facilities/goddard/nasas-lro-spots-chinas-change-6-spacecraft-on-lunar-far-side',
   },
+  {
+    id: 'europa-clipper-launch',
+    at: '2024-10-14T16:06:00Z',
+    kind: 'launch',
+    missionTr: 'Europa Clipper',
+    missionEn: 'Europa Clipper',
+    titleTr: 'Europa okyanus görevi için Kennedy Uzay Merkezi’nden fırlatma',
+    titleEn: 'Launch from Kennedy Space Center toward Europa’s subsurface ocean',
+    targetBody: 'earth',
+    landingSiteId: 'kennedy-space-center',
+    sourceUrl: NSSDCA('2024-182A'),
+  },
+  {
+    id: 'parker-record-perihelion',
+    at: '2024-12-24T11:53:00Z',
+    kind: 'flyby',
+    missionTr: 'Parker Solar Probe',
+    missionEn: 'Parker Solar Probe',
+    titleTr: 'Güneş fotosferine 6.1 milyon km ile tarihin en yakın geçişi',
+    titleEn: 'Closest-ever solar flyby at 6.1 million km above the photosphere',
+    targetBody: 'sun',
+    sourceUrl: NSSDCA('2018-065A'),
+  },
+  {
+    id: 'bepicolombo-mercury-orbit',
+    at: '2026-11-21T00:00:00Z',
+    precision: 'day',
+    kind: 'orbit-insertion',
+    missionTr: 'BepiColombo',
+    missionEn: 'BepiColombo',
+    titleTr: 'ESA/JAXA çift yörünge aracının Merkür yörüngesine girişi',
+    titleEn: 'ESA/JAXA dual-orbiter spacecraft enters orbit around Mercury',
+    targetBody: 'mercury',
+    sourceUrl: NSSDCA('2018-080A'),
+  },
 ]
 
 export function missionEventTimeMs(event: MissionEvent): number {

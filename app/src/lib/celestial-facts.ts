@@ -21,14 +21,14 @@ export const CELESTIAL_FACTS: Record<CelestialBodyId, CelestialFact> = {
     name: 'Sun',
     nameTr: 'Güneş',
     emoji: '☀️',
-    typeTr: 'Sarı Cüce Yıldız (G2V)',
+    typeTr: 'G2V Ana Kol Yıldızı',
     radiusKm: '695,700 km (109.2× Dünya)',
     distFromSunAu: '0 AU (Merkez)',
     rotationPeriod: '25 - 35 gün',
     orbitPeriod: '230 milyon yıl (Samanyolu etrafında)',
     moonsCount: '8 Gezegen + Cüce Gezegenler',
     atmosphere: 'Hidrojen (%73), Helyum (%25)',
-    funFactTr: 'Güneş Sistemimizin toplam kütlesinin %99.86\'sını tek başına oluşturur.',
+    funFactTr: 'Güneş Sistemimizin kütlesinin %99.86\'sını oluşturur; uzayda atmosferik saçılma olmadığı için gerçekte saf beyaz (5772 K) ışık yayar.',
   },
   earth: {
     id: 'earth',
@@ -398,7 +398,7 @@ export const CELESTIAL_FACTS: Record<CelestialBodyId, CelestialFact> = {
     typeTr: 'Cüce Gezegen (Kuiper Kuşağı)',
     radiusKm: '1,188 km (0.19× Dünya)',
     distFromSunAu: '39.48 AU (5.91 milyar km)',
-    rotationPeriod: '6.39 gün',
+    rotationPeriod: '6.39 gün (Ters Döner!)',
     orbitPeriod: '248 yıl',
     moonsCount: '5 (Charon, Styx, Nix, Kerberos, Hydra)',
     atmosphere: 'Azot, Metan, Karbonmonoksit',
@@ -408,7 +408,7 @@ export const CELESTIAL_FACTS: Record<CelestialBodyId, CelestialFact> = {
     id: 'charon', name: 'Charon', nameTr: 'Charon', emoji: '🌑',
     typeTr: 'Plüton Uydusu', radiusKm: '606 km',
     distFromSunAu: '39.48 AU (Plüton etrafında 19,596 km)',
-    rotationPeriod: '6.39 gün', orbitPeriod: '6.39 gün',
+    rotationPeriod: '6.39 gün (Ters Döner!)', orbitPeriod: '6.39 gün',
     moonsCount: '0', atmosphere: 'Yok',
     funFactTr: 'Plüton’a göre o kadar büyüktür ki ikisi ortak kütle merkezi çevresinde çift sistem gibi döner.',
   },
@@ -628,7 +628,7 @@ export const CELESTIAL_FACTS: Record<CelestialBodyId, CelestialFact> = {
 }
 
 export const CELESTIAL_FUN_FACTS_EN: Record<CelestialBodyId, string> = {
-  sun: 'The Sun contains about 99.86% of the Solar System’s total mass.',
+  sun: 'The Sun holds 99.86% of the Solar System’s mass and shines pure white (5,772 K) in space without atmospheric Rayleigh scattering.',
   earth: 'Earth is the only known world with stable surface liquid water and life.',
   moon: 'Tidal locking keeps nearly the same lunar hemisphere facing Earth.',
   mercury: 'Mercury ranges from about 430°C by day to −180°C at night.',
@@ -794,6 +794,7 @@ export function celestialValueEn(value: string): string {
 }
 
 export function celestialTypeEn(typeTr: string): string {
+  if (typeTr.includes('G2V')) return 'G2V Main-Sequence Star'
   if (typeTr.includes('Yıldız')) return 'Star'
   if (typeTr.includes('Cüce Gezegen Adayı')) return 'Dwarf-Planet Candidate'
   if (typeTr.includes('Asteroit')) return 'Asteroid'

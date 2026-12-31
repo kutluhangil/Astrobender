@@ -29,6 +29,7 @@ import {
 import {
   J2000_MS,
   compressHeliocentricPosition,
+  getBodyEquatorialBasis,
   getGeocentricScenePositions,
   getSatelliteScenePosition,
   samplePlanetOrbitScene,
@@ -156,8 +157,41 @@ const MOON_RADIUS = MOON_SCENE_RADIUS
 
 const EARTH_RADIUS_KM = 6371.0084
 
-/** Earth-local z-up coordinates matching SphereGeometry.rotateX(Math.PI / 2) UV mapping. */
-function latLonToEarthLocal(latDeg: number, lonDeg: number, radius: number): THREE.Vector3 {
+const Z_AXIS = new THREE.Vector3(0, 0, 1)
+
+/**
+ * Builds the fixed J2000 equatorial orientation quaternion placing a body's
+ * local +Z axis along its IAU north pole, paired with the physical spin sign.
+ */
+function createBodyPoleOrientation(
+  bodyId: string,
+  fallbackTiltDeg: number,
+  fallbackRetrograde: boolean,
+  parentId?: string,
+): { poleQuat: THREE.Quaternion; spinSign: 1 | -1 } {
+  const basis = getBodyEquatorialBasis(bodyId) ?? (parentId ? getBodyEquatorialBasis(parentId) : null)
+  if (basis) {
+    const xAxis = new THREE.Vector3(basis.xAxis.x, basis.xAxis.y, basis.xAxis.z)
+    const yAxis = new THREE.Vector3(basis.yAxis.x, basis.yAxis.y, basis.yAxis.z)
+    const zAxis = new THREE.Vector3(basis.zAxis.x, basis.zAxis.y, basis.zAxis.z)
+    const mat4 = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis)
+    const poleQuat = new THREE.Quaternion().setFromRotationMatrix(mat4)
+    const spinSign = getBodyEquatorialBasis(bodyId)
+      ? basis.spinSign
+      : fallbackRetrograde
+        ? -1
+        : 1
+    return { poleQuat, spinSign }
+  }
+  const poleQuat = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(1, 0, 0),
+    fallbackTiltDeg * (Math.PI / 180),
+  )
+  return { poleQuat, spinSign: fallbackRetrograde ? -1 : 1 }
+}
+
+/** Body-local z-up coordinates matching SphereGeometry.rotateX(Math.PI / 2) UV mapping. */
+function latLonToBodyLocal(latDeg: number, lonDeg: number, radius: number): THREE.Vector3 {
   const latRad = latDeg * (Math.PI / 180)
   const lonRad = lonDeg * (Math.PI / 180)
   return new THREE.Vector3(
@@ -182,6 +216,8 @@ interface PlanetRuntime {
   def: PlanetDef
   mesh: THREE.Mesh
   mat: THREE.ShaderMaterial
+  poleQuat: THREE.Quaternion
+  spinSign: 1 | -1
   atmo?: THREE.Mesh
   orbitLine?: THREE.Line
   ring?: THREE.Mesh | THREE.Group
@@ -753,6 +789,7 @@ export class GlobeEngine {
   private sun: THREE.Mesh
   private sunMat: THREE.ShaderMaterial
   private sunCorona: THREE.Mesh
+  private sunPoleQuat: THREE.Quaternion
   private sunEffects: SunEffectsRuntime
   private sunOccluders = [
     { center: new THREE.Vector3(), radius: 1 },
@@ -824,6 +861,7 @@ export class GlobeEngine {
   private tmpVec2 = new THREE.Vector3()
   private tmpVec3 = new THREE.Vector3()
   private tmpVec4 = new THREE.Vector3()
+  private tmpSpinQuat = new THREE.Quaternion()
   private reusableDate = new Date()
   private groups: GroupRuntime[] = []
   /** hidden replacement set during a dataset swap (old groups keep rendering) */
@@ -942,8 +980,8 @@ export class GlobeEngine {
       fragmentShader: EARTH_FRAG,
     })
     this.earth = new THREE.Mesh(geo, this.earthMat)
-    // 23.44° Real Earth Axial Tilt
-    this.earth.rotation.x = 23.44 * (Math.PI / 180)
+    // Scene frame is ECI/J2000 equatorial (+Z = Earth north pole); the ecliptic
+    // already carries the 23.44° obliquity, so Earth must not be tilted twice.
     this.scene.add(this.earth)
 
     // --- Major World City Markers ---
@@ -958,11 +996,6 @@ export class GlobeEngine {
     ]
     const cityMarkTex = makeRingTexture()
     for (const c of MAJOR_CITIES) {
-      const phi = (90 - c.lat) * (Math.PI / 180)
-      const theta = (c.lon + 180) * (Math.PI / 180)
-      const cx = -(1.008 * Math.sin(phi) * Math.cos(theta))
-      const cy = 1.008 * Math.cos(phi)
-      const cz = 1.008 * Math.sin(phi) * Math.sin(theta)
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: cityMarkTex,
@@ -971,7 +1004,7 @@ export class GlobeEngine {
           opacity: 0.8,
         }),
       )
-      sprite.position.set(cx, cy, cz)
+      sprite.position.copy(latLonToBodyLocal(c.lat, c.lon, 1.008))
       sprite.scale.setScalar(0.022)
       this.earthLandmarks.add(sprite)
     }
@@ -1076,7 +1109,6 @@ export class GlobeEngine {
       depthWrite: false,
     })
     this.clouds = new THREE.Mesh(cloudGeo, this.cloudsMat)
-    this.clouds.rotation.x = 23.44 * (Math.PI / 180)
     this.scene.add(this.clouds)
 
     // Bind Earth's cloud texture into earthMat for soft surface cloud shadows
@@ -1134,7 +1166,7 @@ export class GlobeEngine {
 
     // Moon Orbit Path
     const moonSegs = 128
-    const orbitPts = sampleSatelliteOrbitScene('moon', moonSegs).map(
+    const orbitPts = sampleSatelliteOrbitScene('moon', moonSegs, this.cb.getSimTime()).map(
       ({ x, y, z }) => new THREE.Vector3(x, y, z),
     )
     const moonOrbitGeo = new THREE.BufferGeometry().setFromPoints(orbitPts)
@@ -1207,6 +1239,8 @@ export class GlobeEngine {
       `,
     })
     this.sun = new THREE.Mesh(sunGeo, this.sunMat)
+    this.sunPoleQuat = createBodyPoleOrientation('sun', 7.25, false).poleQuat
+    this.sun.quaternion.copy(this.sunPoleQuat)
     this.scene.add(this.sun)
 
     // Volumetric Solar Corona Atmosphere Halo
@@ -1569,7 +1603,13 @@ export class GlobeEngine {
       : undefined
     const ensureLoaded = () => lod?.request()
     const mesh = new THREE.Mesh(geo, mat)
-    mesh.rotation.x = def.axialTilt * (Math.PI / 180)
+    const { poleQuat, spinSign } = createBodyPoleOrientation(
+      def.id,
+      def.axialTilt,
+      def.retrograde === true,
+      def.parent,
+    )
+    mesh.quaternion.copy(poleQuat)
     if (def.shapeScale) mesh.scale.set(...def.shapeScale)
     this.scene.add(mesh)
 
@@ -1767,14 +1807,6 @@ export class GlobeEngine {
       landmarkGroup.visible = false // Remove orange ring markers from planet surfaces
       const markTex = makeRingTexture()
       for (const s of sites) {
-        // Same body frame the surface picks decode: the sphere geometry is
-        // rotated so poles sit on +z and longitude 0 on +x.
-        const latRad = s.lat * (Math.PI / 180)
-        const lonRad = s.lon * (Math.PI / 180)
-        const lx = def.radius * 1.01 * Math.cos(latRad) * Math.cos(lonRad)
-        const ly = def.radius * 1.01 * Math.cos(latRad) * Math.sin(lonRad)
-        const lz = def.radius * 1.01 * Math.sin(latRad)
-
         const sprite = new THREE.Sprite(
           new THREE.SpriteMaterial({
             map: markTex,
@@ -1783,7 +1815,7 @@ export class GlobeEngine {
             depthWrite: false,
           }),
         )
-        sprite.position.set(lx, ly, lz)
+        sprite.position.copy(latLonToBodyLocal(s.lat, s.lon, def.radius * 1.01))
         sprite.scale.setScalar(Math.max(0.04, def.radius * 0.05))
         sprite.userData = { site: s }
         landmarkGroup.add(sprite)
@@ -1811,6 +1843,8 @@ export class GlobeEngine {
       def,
       mesh,
       mat,
+      poleQuat,
+      spinSign,
       atmo,
       orbitLine,
       ring,
@@ -2462,7 +2496,9 @@ export class GlobeEngine {
     if (this.moonMat.uniforms.uSunDir) {
       ;(this.moonMat.uniforms.uSunDir.value as THREE.Vector3).copy(this.tmpVec1)
     }
-    this.sun.rotation.y = (simMs / 1000) * 0.00005
+    const sunSpin = ((simMs - J2000_MS) / (25.38 * 86_400_000)) * Math.PI * 2
+    this.tmpSpinQuat.setFromAxisAngle(Z_AXIS, sunSpin % (Math.PI * 2))
+    this.sun.quaternion.copy(this.sunPoleQuat).multiply(this.tmpSpinQuat)
   }
 
   /** FPS meter + quality cap reduction if the device cannot keep up. */
@@ -2499,7 +2535,8 @@ export class GlobeEngine {
 
     this.reusableDate.setTime(simMs)
     this.earth.rotation.z = satellite.gstime(this.reusableDate)
-    this.clouds.rotation.z = (simS * 0.00015) + (performance.now() * 0.00003)
+    const cloudDriftRad = simS * 2.4e-6 + (this.reducedMotion ? 0 : performance.now() * 1.5e-6)
+    this.clouds.rotation.z = this.earth.rotation.z + cloudDriftRad
     this.earthMat.uniforms.uCloudOffset.value =
       (((this.clouds.rotation.z - this.earth.rotation.z) / (Math.PI * 2)) % 1 + 1) % 1
     const nowS = performance.now() * 0.001
@@ -2559,11 +2596,10 @@ export class GlobeEngine {
     )
 
     // --- Moon animation & orbit positioning ---
+    // Tidal locking keeps the Moon's prime meridian (+X local) facing Earth.
     const moonPosition = getSatelliteScenePosition('moon', simMs)
     this.moon.position.set(moonPosition.x, moonPosition.y, moonPosition.z)
-    this.moon.rotation.z =
-      (((simMs - J2000_MS) / (27.322 * 86400000)) * Math.PI * 2 + Math.PI) %
-      (Math.PI * 2)
+    this.moon.rotation.z = Math.atan2(-moonPosition.y, -moonPosition.x)
     ;(this.moonMat.uniforms.uSunDir.value as THREE.Vector3).copy(
       this.earthMat.uniforms.uSunDir.value as THREE.Vector3,
     )
@@ -2815,9 +2851,10 @@ export class GlobeEngine {
     }
     if (prt.orbitLine) prt.orbitLine.position.copy(parentPos ?? sunPos)
 
-    const rotSign = def.retrograde ? -1 : 1
     const rotSpeed = (2 * Math.PI) / (def.rotationPeriodHours * 3600)
-    mesh.rotation.z = ((simMs / 1000) * rotSpeed * rotSign) % (Math.PI * 2)
+    const spinZ = ((simMs / 1000) * rotSpeed * prt.spinSign) % (Math.PI * 2)
+    this.tmpSpinQuat.setFromAxisAngle(Z_AXIS, spinZ)
+    mesh.quaternion.copy(prt.poleQuat).multiply(this.tmpSpinQuat)
 
     // Calculate vector pointing from planet to Sun for accurate 3D lighting without garbage collection
     const bodySunDir = this.tmpVec1.copy(sunPos).sub(mesh.position).normalize()
@@ -2828,7 +2865,7 @@ export class GlobeEngine {
     ;(mat.uniforms.uPlanetCenter.value as THREE.Vector3).copy(mesh.position)
     ;(mat.uniforms.uRingNormal.value as THREE.Vector3)
       .set(0, 0, 1)
-      .applyQuaternion(mesh.quaternion)
+      .applyQuaternion(prt.poleQuat)
       .normalize()
     if (prt.extraCloudsMat) {
       prt.extraCloudsMat.uniforms.uTime.value = this.reducedMotion ? 0 : nowS
@@ -2839,7 +2876,7 @@ export class GlobeEngine {
         nowS,
         bodySunDir,
         mesh.position,
-        mesh.rotation.z,
+        spinZ,
         this.reducedMotion,
       )
     }
@@ -2848,12 +2885,12 @@ export class GlobeEngine {
         nowS,
         bodySunDir,
         mesh.position,
-        mesh.rotation.z,
+        spinZ,
         this.reducedMotion,
       )
     }
     if (prt.bandRing) {
-      prt.bandRing.update(bodySunDir, mesh.position, mesh.rotation.z)
+      prt.bandRing.update(bodySunDir, mesh.position, spinZ)
     }
 
     for (const m of moons) {
@@ -2942,8 +2979,6 @@ export class GlobeEngine {
 
     const markerTexture = makeRingTexture()
     for (const event of events.slice(0, 48)) {
-      const phi = (90 - event.lat) * (Math.PI / 180)
-      const theta = (event.lon + 180) * (Math.PI / 180)
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: markerTexture,
@@ -2953,11 +2988,7 @@ export class GlobeEngine {
           depthWrite: false,
         }),
       )
-      sprite.position.set(
-        -(1.022 * Math.sin(phi) * Math.cos(theta)),
-        1.022 * Math.cos(phi),
-        1.022 * Math.sin(phi) * Math.sin(theta),
-      )
+      sprite.position.copy(latLonToBodyLocal(event.lat, event.lon, 1.022))
       sprite.scale.setScalar(event.kind === 'earthquake' ? 0.038 : 0.032)
       sprite.userData = { earthEvent: event }
       this.earthObservatoryMarkers.add(sprite)
@@ -2977,16 +3008,8 @@ export class GlobeEngine {
     const positions = new Float32Array(sampled.length * 3)
     const colors = new Float32Array(sampled.length * 3)
     sampled.forEach((point, index) => {
-      const phi = (90 - point.lat) * (Math.PI / 180)
-      const theta = (point.lon + 180) * (Math.PI / 180)
-      positions.set(
-        [
-          -(1.027 * Math.sin(phi) * Math.cos(theta)),
-          1.027 * Math.cos(phi),
-          1.027 * Math.sin(phi) * Math.sin(theta),
-        ],
-        index * 3,
-      )
+      const p = latLonToBodyLocal(point.lat, point.lon, 1.027)
+      positions.set([p.x, p.y, p.z], index * 3)
       const intensity = THREE.MathUtils.clamp(point.probability / 100, 0.1, 1)
       colors.set([0.22 + intensity * 0.35, 0.25 + intensity * 0.25, 0.75 + intensity * 0.25], index * 3)
     })
@@ -3003,14 +3026,7 @@ export class GlobeEngine {
     }
     const body = this.getTargetBodyInfo(bodyId)
     if (!body) throw new Error(`Cannot show coordinate for unknown body: ${bodyId}`)
-    const phi = (90 - lat) * (Math.PI / 180)
-    const theta = (lon + 180) * (Math.PI / 180)
-    const markerRadius = body.radius * 1.032
-    const localPosition = new THREE.Vector3(
-      -(markerRadius * Math.sin(phi) * Math.cos(theta)),
-      markerRadius * Math.cos(phi),
-      markerRadius * Math.sin(phi) * Math.sin(theta),
-    )
+    const localPosition = latLonToBodyLocal(lat, lon, body.radius * 1.032)
     body.mesh.updateMatrixWorld(true)
     this.pinMarker.position.copy(localPosition.applyMatrix4(body.mesh.matrixWorld))
     this.pinMarker.visible = true
@@ -3228,7 +3244,7 @@ export class GlobeEngine {
           depthWrite: false,
         }),
       )
-      sprite.position.copy(latLonToEarthLocal(item.latitude, item.longitude, 1.032))
+      sprite.position.copy(latLonToBodyLocal(item.latitude, item.longitude, 1.032))
       sprite.scale.setScalar(size)
       sprite.userData = { fireball: item }
       this.fireballMarkers.add(sprite)
@@ -3348,7 +3364,7 @@ export class GlobeEngine {
     const track = sampleEclipseGroundTrack(centerTimeMs, 3.5, 3)
     this.lastEclipseTrackDay = Math.floor(centerTimeMs / 86_400_000)
     if (track.length < 2) return
-    const pts = track.map((p) => latLonToEarthLocal(p.lat, p.lon, 1.022))
+    const pts = track.map((p) => latLonToBodyLocal(p.lat, p.lon, 1.022))
     this.eclipseTrackLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(pts),
       new THREE.LineBasicMaterial({
@@ -3376,7 +3392,7 @@ export class GlobeEngine {
     }
 
     this.eclipseShadowGroup.visible = true
-    const normal = latLonToEarthLocal(shadow.lat, shadow.lon, 1).normalize()
+    const normal = latLonToBodyLocal(shadow.lat, shadow.lon, 1).normalize()
     const surfacePos = normal.clone().multiplyScalar(1.019)
     const umbraPos = normal.clone().multiplyScalar(1.021)
 

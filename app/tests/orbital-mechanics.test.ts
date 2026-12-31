@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  IAU_BODY_POLES_J2000,
   J2000_MS,
   PLANETARY_ELEMENTS,
   SATELLITE_ELEMENTS,
   compressDistanceAu,
+  getBodyEquatorialBasis,
   getGeocentricScenePositions,
   getSatelliteScenePosition,
   heliocentricPositionAu,
   solveEccentricAnomaly,
   type PlanetaryBodyId,
 } from '../src/lib/orbital-mechanics.ts'
+import { PLANETS } from '../src/lib/planets.ts'
 
 test('planetary elements preserve the real Solar System ordering', () => {
   const orderedIds = [
@@ -169,4 +172,68 @@ test('major moons use bounded mean elements and remain within their orbital boun
     assert.ok(distance >= sceneAxis * (1 - elements.eccentricity) - 1e-9, `${id} periapsis`)
     assert.ok(distance <= sceneAxis * (1 + elements.eccentricity) + 1e-9, `${id} apoapsis`)
   }
+})
+
+test('no moon penetrates its parent sphere and outer moons stay outside planetary rings', () => {
+  const ringClearanceExempt = new Set(['metis', 'amalthea', 'thebe', 'pan'])
+  for (const planet of PLANETS) {
+    const ringOuter = planet.ring ? planet.radius * planet.ring.outerRadius : planet.radius
+    for (const moon of planet.moons ?? []) {
+      const el = SATELLITE_ELEMENTS[moon.id as keyof typeof SATELLITE_ELEMENTS]
+      assert.ok(el, `${moon.id} missing satellite elements`)
+      const periapsis = (el.semiMajorAxisKm / el.kmPerSceneUnit) * (1 - el.eccentricity)
+      assert.ok(
+        periapsis > planet.radius * 1.15,
+        `${moon.id} periapsis ${periapsis.toFixed(2)} penetrates ${planet.id} radius ${planet.radius}`,
+      )
+      if (planet.ring && !ringClearanceExempt.has(moon.id)) {
+        assert.ok(
+          periapsis > ringOuter,
+          `${moon.id} periapsis ${periapsis.toFixed(2)} falls inside ${planet.id} outer ring ${ringOuter.toFixed(2)}`,
+        )
+      }
+    }
+  }
+
+  // Ring shepherd moons must sit at their exact 1:1 PDS equatorial ratios.
+  const panRatio = (SATELLITE_ELEMENTS.pan.semiMajorAxisKm / SATELLITE_ELEMENTS.pan.kmPerSceneUnit) / 9.14
+  assert.ok(Math.abs(panRatio - 2.2165) < 0.01, `Pan sits at ${panRatio.toFixed(4)} R_S instead of Encke Gap 2.2165`)
+  const metisRatio = (SATELLITE_ELEMENTS.metis.semiMajorAxisKm / SATELLITE_ELEMENTS.metis.kmPerSceneUnit) / 10.97
+  assert.ok(Math.abs(metisRatio - 1.803) < 0.01, `Metis sits at ${metisRatio.toFixed(4)} R_J instead of Main Ring 1.803`)
+})
+
+test('IAU J2000 equatorial bases are orthonormal and preserve retrograde spin signs', () => {
+  for (const id of Object.keys(IAU_BODY_POLES_J2000)) {
+    const basis = getBodyEquatorialBasis(id)
+    assert.ok(basis, `${id} basis missing`)
+    const { xAxis: x, yAxis: y, zAxis: z } = basis
+    assert.ok(Math.abs(Math.hypot(x.x, x.y, x.z) - 1) < 1e-9, `${id} |x|`)
+    assert.ok(Math.abs(Math.hypot(y.x, y.y, y.z) - 1) < 1e-9, `${id} |y|`)
+    assert.ok(Math.abs(Math.hypot(z.x, z.y, z.z) - 1) < 1e-9, `${id} |z|`)
+    assert.ok(Math.abs(x.x * y.x + x.y * y.y + x.z * y.z) < 1e-9, `${id} x.y`)
+    assert.ok(Math.abs(x.x * z.x + x.y * z.y + x.z * z.z) < 1e-9, `${id} x.z`)
+    assert.ok(Math.abs(y.x * z.x + y.y * z.y + y.z * z.z) < 1e-9, `${id} y.z`)
+  }
+  assert.deepEqual(getBodyEquatorialBasis('earth')?.zAxis, { x: 0, y: 0, z: 1 })
+  assert.equal(getBodyEquatorialBasis('venus')?.spinSign, -1)
+  assert.equal(getBodyEquatorialBasis('uranus')?.spinSign, -1)
+  assert.equal(getBodyEquatorialBasis('pluto')?.spinSign, 1)
+
+  // Pan must orbit in Saturn's exact IAU equatorial plane.
+  const saturnPole = getBodyEquatorialBasis('saturn')!.zAxis
+  const panPos = getSatelliteScenePosition('pan', Date.UTC(2026, 11, 31))
+  const panLen = Math.hypot(panPos.x, panPos.y, panPos.z)
+  const sinLat = Math.abs((panPos.x * saturnPole.x + panPos.y * saturnPole.y + panPos.z * saturnPole.z) / panLen)
+  assert.ok(sinLat < 0.002, `Pan deviates from Saturn IAU equatorial plane: sin(lat)=${sinLat}`)
+})
+
+test('Moon 3D position aligns with the Sun during the 2026-08-12 total solar eclipse', () => {
+  const eclipseMs = Date.parse('2026-08-12T17:47:00Z')
+  const moon = getSatelliteScenePosition('moon', eclipseMs)
+  const sun = getGeocentricScenePositions(eclipseMs).sun
+  const moonLen = Math.hypot(moon.x, moon.y, moon.z)
+  const sunLen = Math.hypot(sun.x, sun.y, sun.z)
+  const dot = (moon.x * sun.x + moon.y * sun.y + moon.z * sun.z) / (moonLen * sunLen)
+  const angleDeg = (Math.acos(Math.min(1, Math.max(-1, dot))) * 180) / Math.PI
+  assert.ok(angleDeg < 1.0, `Moon-Sun alignment during 2026-08-12 eclipse was ${angleDeg.toFixed(3)} deg`)
 })

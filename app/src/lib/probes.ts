@@ -94,11 +94,11 @@ export const DEEP_SPACE_PROBES: DeepSpaceProbe[] = [
     emoji: '🛰️',
     launchYear: 2011,
     targetBodyId: 'jupiter',
-    // NASA funded the extended mission through September 2025 and does not
-    // deorbit Juno; its orbit decays until Jupiter's atmosphere claims it.
-    statusTr: 'Uzatılmış görev Eylül 2025’te sona erdi',
-    statusEn: 'Extended mission ended September 2025',
-    descriptionTr: 'Jüpiter’in iç yapısını, atmosferini ve manyetik alanını kutupsal yörüngeden inceledi; NASA’ya göre bozulan yörüngesi sonunda aracı Jüpiter atmosferine düşürecek.',
+    // NASA approved Juno's second extended mission starting October 2025 to
+    // investigate Jupiter's inner radiation belts, faint rings, and inner moons.
+    statusTr: '2. Uzatılmış Görev Aktif (Jüpiter Sistemi)',
+    statusEn: 'Second extended mission active at Jupiter',
+    descriptionTr: 'Jüpiter’in iç yapısını, manyetik alanını, halkalarını ve küçük iç uydularını kutupsal yörüngeden incelemeyi Ekim 2025’te başlayan ikinci uzatılmış görevinde sürdürüyor.',
     sourceUrl: 'https://science.nasa.gov/mission/juno/',
     rendered: true,
     ephemerisNoteTr: 'JPL Horizons vektör tablosundan gerçek konum.',

@@ -31,6 +31,6 @@ stays on the platform display face and the installed PWA keeps working offline.
 ## Layout
 
 - `app/` — Vite + React + Three.js client, unit tests in `app/tests`, Playwright in `app/e2e`.
-- `api/` — Vercel serverless functions (CelesTrak GP/OMM, JPL CAD, health); the Vite dev and
-  preview servers run these same handlers.
+- `api/` — Self-contained Node 24 HTTP handlers (CelesTrak GP/OMM, JPL CAD, NASA live feeds, health) served in production by `deploy/server.mjs` (Docker on `macmini-server` behind Cloudflare Tunnel) and mounted by the Vite dev/preview servers.
+- `deploy/` — Production Node 24 server, Dockerfile, and Docker Compose + Cloudflare Tunnel configuration.
 - `app/src/lib/` — data catalogs and pure computation; `app/src/lib/globe-engine.ts` owns the scene.

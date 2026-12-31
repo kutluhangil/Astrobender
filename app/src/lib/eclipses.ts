@@ -27,8 +27,10 @@ export interface Eclipse {
 }
 
 export const ECLIPSES: readonly Eclipse[] = [
-  { kind: 'lunar', type: 'penumbral', date: '2027-02-20', timeTd: '23:14:06', magnitude: -0.057, duration: null, regionTr: 'Amerika, Avrupa, Afrika, Asya', regionEn: 'Americas, Europe, Africa, Asia' },
+  { kind: 'solar', type: 'total', date: '2026-08-12', timeTd: '17:47:06', magnitude: 1.039, duration: '2 dk 18 sn', regionTr: 'Arktik, Grönland, İzlanda, İspanya, kuzeydoğu Portekiz', regionEn: 'Arctic, Greenland, Iceland, Spain, NE Portugal' },
+  { kind: 'lunar', type: 'partial', date: '2026-08-28', timeTd: '04:14:04', magnitude: 0.930, duration: '3 sa 18 dk', regionTr: 'Doğu Pasifik, Amerika, Avrupa, Afrika', regionEn: 'E Pacific, Americas, Europe, Africa' },
   { kind: 'solar', type: 'annular', date: '2027-02-06', timeTd: '16:00:47', magnitude: 0.928, duration: '7 dk 51 sn', regionTr: 'Güney Amerika, Antarktika, batı ve güney Afrika', regionEn: 'S. America, Antarctica, W & S Africa' },
+  { kind: 'lunar', type: 'penumbral', date: '2027-02-20', timeTd: '23:14:06', magnitude: -0.057, duration: null, regionTr: 'Amerika, Avrupa, Afrika, Asya', regionEn: 'Americas, Europe, Africa, Asia' },
   { kind: 'lunar', type: 'penumbral', date: '2027-07-18', timeTd: '16:04:09', magnitude: -1.068, duration: null, regionTr: 'Doğu Afrika, Asya, Avustralya, Pasifik', regionEn: 'E Africa, Asia, Australia, Pacific' },
   { kind: 'solar', type: 'total', date: '2027-08-02', timeTd: '10:07:49', magnitude: 1.079, duration: '6 dk 23 sn', regionTr: 'Afrika, Avrupa, Orta Doğu, batı ve güney Asya (Fas, İspanya, Mısır, Suudi Arabistan)', regionEn: 'Africa, Europe, Middle East, W & S Asia (Morocco, Spain, Egypt, Saudi Arabia)' },
   { kind: 'lunar', type: 'penumbral', date: '2027-08-17', timeTd: '07:14:59', magnitude: -0.525, duration: null, regionTr: 'Pasifik, Amerika', regionEn: 'Pacific, Americas' },

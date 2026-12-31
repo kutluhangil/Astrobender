@@ -1,3 +1,5 @@
+import { GeoMoon } from 'astronomy-engine'
+
 export interface CartesianPosition {
   x: number
   y: number
@@ -96,14 +98,127 @@ export interface SatelliteElements {
   periodDays: number
   referencePlaneTiltDeg: number
   kmPerSceneUnit: number
+  /** Parent planet whose IAU J2000 equatorial plane serves as the orbital reference. */
+  parentPoleId?: PlanetaryBodyId
 }
 
+/**
+ * IAU Working Group on Cartographic Coordinates and Rotational Elements
+ * (Archinal et al. 2018) J2000 equatorial pole coordinates (alpha_0, delta_0)
+ * and rotation sign around the local +Z pole axis (+1 prograde around that pole,
+ * -1 retrograde around the IAU north pole).
+ */
+export interface BodyPoleJ2000 {
+  raDeg: number
+  decDeg: number
+  spinSign: 1 | -1
+}
+
+export interface EquatorialBasis {
+  xAxis: CartesianPosition
+  yAxis: CartesianPosition
+  zAxis: CartesianPosition
+  spinSign: 1 | -1
+}
+
+export const IAU_BODY_POLES_J2000: Partial<Record<PlanetaryBodyId | 'sun' | 'moon', BodyPoleJ2000>> = {
+  sun: { raDeg: 286.13, decDeg: 63.87, spinSign: 1 },
+  mercury: { raDeg: 281.01, decDeg: 61.45, spinSign: 1 },
+  venus: { raDeg: 272.76, decDeg: 67.16, spinSign: -1 },
+  earth: { raDeg: 0, decDeg: 90, spinSign: 1 },
+  moon: { raDeg: 269.9949, decDeg: 66.5392, spinSign: 1 },
+  mars: { raDeg: 317.6814, decDeg: 52.8865, spinSign: 1 },
+  jupiter: { raDeg: 268.0566, decDeg: 64.4953, spinSign: 1 },
+  saturn: { raDeg: 40.589, decDeg: 83.537, spinSign: 1 },
+  uranus: { raDeg: 257.311, decDeg: -15.175, spinSign: -1 },
+  neptune: { raDeg: 299.36, decDeg: 43.46, spinSign: 1 },
+  // IAU 2015 right-hand positive spin pole for Pluto (tilted 122.53° to orbit,
+  // hence retrograde relative to the ecliptic while spinning +1 around its positive pole).
+  pluto: { raDeg: 132.993, decDeg: -6.163, spinSign: 1 },
+  ceres: { raDeg: 291.427, decDeg: 66.764, spinSign: 1 },
+  vesta: { raDeg: 309.031, decDeg: 42.235, spinSign: 1 },
+}
+
+export function getBodyEquatorialBasis(bodyId: string): EquatorialBasis | null {
+  const pole = IAU_BODY_POLES_J2000[bodyId as keyof typeof IAU_BODY_POLES_J2000]
+  if (!pole) return null
+  const ra = degreesToRadians(pole.raDeg)
+  const dec = degreesToRadians(pole.decDeg)
+  const cosDec = Math.cos(dec)
+  const zAxis: CartesianPosition = {
+    x: cosDec * Math.cos(ra),
+    y: cosDec * Math.sin(ra),
+    z: Math.sin(dec),
+  }
+  // Ascending node of the body equator on Earth's J2000 equator: Z_eqj x zAxis.
+  if (Math.abs(zAxis.z) > 0.999999) {
+    const poleSign = zAxis.z >= 0 ? 1 : -1
+    return {
+      xAxis: { x: 1, y: 0, z: 0 },
+      yAxis: { x: 0, y: poleSign, z: 0 },
+      zAxis: { x: 0, y: 0, z: poleSign },
+      spinSign: pole.spinSign,
+    }
+  }
+  const nodeLen = Math.hypot(-zAxis.y, zAxis.x)
+  const xAxis: CartesianPosition = {
+    x: -zAxis.y / nodeLen,
+    y: zAxis.x / nodeLen,
+    z: 0,
+  }
+  const yAxis: CartesianPosition = {
+    x: zAxis.y * xAxis.z - zAxis.z * xAxis.y,
+    y: zAxis.z * xAxis.x - zAxis.x * xAxis.z,
+    z: zAxis.x * xAxis.y - zAxis.y * xAxis.x,
+  }
+  return { xAxis, yAxis, zAxis, spinSign: pole.spinSign }
+}
+
+const AU_KM = 149_597_870.7
 export const J2000_MS = Date.UTC(2000, 0, 1, 12)
 const DAY_MS = 86_400_000
 const DAYS_PER_JULIAN_CENTURY = 36_525
-const J2000_OBLIQUITY_RAD = degreesToRadians(23.43928)
+const J2000_OBLIQUITY_DEG = 23.43928
+const J2000_OBLIQUITY_RAD = degreesToRadians(J2000_OBLIQUITY_DEG)
 const SCENE_DISTANCE_AT_ONE_AU = 32
 const SCENE_DISTANCE_EXPONENT = 0.58
+
+const PARENT_EQUATORIAL_SPECS = {
+  mars: { eqKm: 3396.2, sceneRadius: 0.53, ringOuterRatio: 0, fullOneToOne: true },
+  jupiter: { eqKm: 71492, sceneRadius: 10.97, ringOuterRatio: 3.104, fullOneToOne: false },
+  saturn: { eqKm: 60268, sceneRadius: 9.14, ringOuterRatio: 2.45, fullOneToOne: false },
+  uranus: { eqKm: 25559, sceneRadius: 3.98, ringOuterRatio: 4.1551, fullOneToOne: false },
+  neptune: { eqKm: 24764, sceneRadius: 3.86, ringOuterRatio: 2.5416, fullOneToOne: false },
+  pluto: { eqKm: 1188.3, sceneRadius: 0.187, ringOuterRatio: 0, fullOneToOne: true },
+} as const
+
+/**
+ * Physical 1:1 satellite scale inside each planet's ring/inner-moon zone
+ * (matched to equatorial radius so ring shepherd moons sit exactly at their PDS
+ * ring boundaries), followed by a C1 monotonic logarithmic tail for distant
+ * moons so outer irregulars stay ordered without crossing neighbouring planets.
+ */
+function satelliteKmPerSceneUnit(
+  parent: keyof typeof PARENT_EQUATORIAL_SPECS,
+  semiMajorAxisKm: number,
+  eccentricity = 0,
+): number {
+  const spec = PARENT_EQUATORIAL_SPECS[parent]
+  const oneToOne = spec.eqKm / spec.sceneRadius
+  if (spec.fullOneToOne) return oneToOne
+  const rTrue = semiMajorAxisKm / oneToOne
+  const knee = spec.sceneRadius * Math.max(spec.ringOuterRatio * 1.04, 3.5)
+  if (rTrue <= knee) return oneToOne
+  const span = spec.sceneRadius * 1.15
+  let rScene = knee + span * Math.log1p((rTrue - knee) / span)
+  // Guarantee highly eccentric distant moons (e.g. Nereid, e = 0.75) keep
+  // their periapsis cleanly outside the planet's ring system.
+  if (eccentricity > 0) {
+    const minPeriapsis = knee * 1.15
+    rScene = Math.max(rScene, minPeriapsis / (1 - eccentricity))
+  }
+  return semiMajorAxisKm / rScene
+}
 
 const element = (base: number, ratePerCentury: number): ElementWithRate => ({
   base,
@@ -331,9 +446,10 @@ export const PLANETARY_ELEMENTS: Record<PlanetaryBodyId, PlanetaryElements> = {
 
 /**
  * Mean satellite orbit parameters compiled from NASA/JPL reference data.
- * The per-system scene scales preserve moon-to-moon distance ratios while
- * keeping each planetary system usable in an interactive browser scene.
- * Epoch phase is deterministic where a stable osculating phase is unavailable.
+ * Inner/ring-zone moons run at 1:1 physical equatorial scale against their
+ * parent's sphere and PDS ring bands; distant moons follow a C1 monotonic
+ * logarithmic tail so systems stay navigable without intersecting neighbours.
+ * Regular moons are oriented to their parent's IAU J2000 equatorial plane.
  */
 export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
   moon: {
@@ -344,7 +460,7 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     inclinationDeg: 5.16,
     longitudeAscendingNodeDeg: 125.08,
     periodDays: 27.322,
-    referencePlaneTiltDeg: 0,
+    referencePlaneTiltDeg: J2000_OBLIQUITY_DEG,
     kmPerSceneUnit: 40463.15789473684,
   },
   phobos: {
@@ -356,7 +472,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 169.2,
     periodDays: 0.3187,
     referencePlaneTiltDeg: 25.19,
-    kmPerSceneUnit: 11728.5,
+    parentPoleId: 'mars',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('mars', 9375, 0.015),
   },
   deimos: {
     semiMajorAxisKm: 23457,
@@ -367,7 +484,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 54.3,
     periodDays: 1.2625,
     referencePlaneTiltDeg: 25.19,
-    kmPerSceneUnit: 11728.5,
+    parentPoleId: 'mars',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('mars', 23457, 0),
   },
   io: {
     semiMajorAxisKm: 421800,
@@ -378,7 +496,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 1.762732,
     referencePlaneTiltDeg: 3.13,
-    kmPerSceneUnit: 30203.74331550802,
+    parentPoleId: 'jupiter',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 421800, 0.004),
   },
   europa: {
     semiMajorAxisKm: 671100,
@@ -389,7 +508,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 184,
     periodDays: 3.525463,
     referencePlaneTiltDeg: 3.13,
-    kmPerSceneUnit: 30203.74331550802,
+    parentPoleId: 'jupiter',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 671100, 0.009),
   },
   ganymede: {
     semiMajorAxisKm: 1070400,
@@ -400,7 +520,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 58.5,
     periodDays: 7.155588,
     referencePlaneTiltDeg: 3.13,
-    kmPerSceneUnit: 30203.74331550802,
+    parentPoleId: 'jupiter',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 1070400, 0.001),
   },
   callisto: {
     semiMajorAxisKm: 1882700,
@@ -411,7 +532,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 309.1,
     periodDays: 16.69044,
     referencePlaneTiltDeg: 3.13,
-    kmPerSceneUnit: 30203.74331550802,
+    parentPoleId: 'jupiter',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 1882700, 0.007),
   },
   amalthea: {
     semiMajorAxisKm: 181365,
@@ -422,7 +544,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 108,
     periodDays: 0.498179,
     referencePlaneTiltDeg: 3.13,
-    kmPerSceneUnit: 30203.74331550802,
+    parentPoleId: 'jupiter',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 181365, 0.0032),
   },
   himalia: {
     semiMajorAxisKm: 11460000,
@@ -432,8 +555,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     inclinationDeg: 27.5,
     longitudeAscendingNodeDeg: 45,
     periodDays: 250.56,
-    referencePlaneTiltDeg: 3.13,
-    kmPerSceneUnit: 30203.74331550802,
+    referencePlaneTiltDeg: J2000_OBLIQUITY_DEG,
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 11460000, 0.16),
   },
   metis: {
     semiMajorAxisKm: 128900,
@@ -444,7 +567,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 0.29893,
     referencePlaneTiltDeg: 3.13,
-    kmPerSceneUnit: 30203.74331550802,
+    parentPoleId: 'jupiter',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 128900, 0.006),
   },
   thebe: {
     semiMajorAxisKm: 222000,
@@ -455,11 +579,11 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 12,
     periodDays: 0.6776,
     referencePlaneTiltDeg: 3.13,
-    kmPerSceneUnit: 30203.74331550802,
+    parentPoleId: 'jupiter',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 222000, 0.015),
   },
   // Jupiter's distant irregulars orbit under solar rather than equatorial
-  // control, so Horizons publishes them against the Sun's invariable plane;
-  // tilting them into Jupiter's equator would be the wrong reference.
+  // control, so Horizons publishes them against the ecliptic / invariable plane.
   elara: {
     semiMajorAxisKm: 11737000,
     eccentricity: 0.207,
@@ -468,8 +592,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     inclinationDeg: 28,
     longitudeAscendingNodeDeg: 108,
     periodDays: 259.6528,
-    referencePlaneTiltDeg: 0,
-    kmPerSceneUnit: 30203.74331550802,
+    referencePlaneTiltDeg: J2000_OBLIQUITY_DEG,
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 11737000, 0.207),
   },
   pasiphae: {
     semiMajorAxisKm: 23500000,
@@ -479,8 +603,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     inclinationDeg: 148,
     longitudeAscendingNodeDeg: 313,
     periodDays: 735,
-    referencePlaneTiltDeg: 0,
-    kmPerSceneUnit: 30203.74331550802,
+    referencePlaneTiltDeg: J2000_OBLIQUITY_DEG,
+    kmPerSceneUnit: satelliteKmPerSceneUnit('jupiter', 23500000, 0.378),
   },
   enceladus: {
     semiMajorAxisKm: 238400,
@@ -491,7 +615,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 1.370218,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 238400, 0.005),
   },
   titan: {
     semiMajorAxisKm: 1221900,
@@ -502,7 +627,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 78.6,
     periodDays: 15.945448,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 1221900, 0.029),
   },
   mimas: {
     semiMajorAxisKm: 185539,
@@ -513,7 +639,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 173,
     periodDays: 0.942422,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 185539, 0.0196),
   },
   tethys: {
     semiMajorAxisKm: 294619,
@@ -524,7 +651,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 259,
     periodDays: 1.887802,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 294619, 0.0001),
   },
   dione: {
     semiMajorAxisKm: 377396,
@@ -535,7 +663,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 168,
     periodDays: 2.736915,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 377396, 0.0022),
   },
   rhea: {
     semiMajorAxisKm: 527108,
@@ -546,7 +675,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 12,
     periodDays: 4.518212,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 527108, 0.001),
   },
   iapetus: {
     semiMajorAxisKm: 3560820,
@@ -557,7 +687,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 75,
     periodDays: 79.3215,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 3560820, 0.0283),
   },
   pan: {
     semiMajorAxisKm: 133584,
@@ -568,7 +699,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 0.57505,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 133584, 0.00001),
   },
   // Janus and Epimetheus share one orbit 50 km apart and swap places every four
   // years; the epoch phases below keep the two apart instead of overlapping.
@@ -581,7 +713,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 0.69459,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 151472, 0.007),
   },
   epimetheus: {
     semiMajorAxisKm: 151422,
@@ -592,7 +725,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 0.69459,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 151422, 0.009),
   },
   phoebe: {
     semiMajorAxisKm: 12947780,
@@ -602,8 +736,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     inclinationDeg: 175.986,
     longitudeAscendingNodeDeg: 245,
     periodDays: 550.31,
-    referencePlaneTiltDeg: 0,
-    kmPerSceneUnit: 9513.742071881605,
+    referencePlaneTiltDeg: J2000_OBLIQUITY_DEG,
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 12947780, 0.1635),
   },
   hyperion: {
     semiMajorAxisKm: 1481009,
@@ -614,7 +748,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 168,
     periodDays: 21.2766,
     referencePlaneTiltDeg: 26.73,
-    kmPerSceneUnit: 9513.742071881605,
+    parentPoleId: 'saturn',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('saturn', 1481009, 0.123),
   },
   miranda: {
     semiMajorAxisKm: 129390,
@@ -625,7 +760,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 326,
     periodDays: 1.413479,
     referencePlaneTiltDeg: 97.77,
-    kmPerSceneUnit: 21018.683845940704,
+    parentPoleId: 'uranus',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('uranus', 129390, 0.0013),
   },
   ariel: {
     semiMajorAxisKm: 190900,
@@ -636,7 +772,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 23,
     periodDays: 2.520379,
     referencePlaneTiltDeg: 97.77,
-    kmPerSceneUnit: 21018.683845940704,
+    parentPoleId: 'uranus',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('uranus', 190900, 0.0012),
   },
   umbriel: {
     semiMajorAxisKm: 266000,
@@ -647,7 +784,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 34,
     periodDays: 4.144177,
     referencePlaneTiltDeg: 97.77,
-    kmPerSceneUnit: 21018.683845940704,
+    parentPoleId: 'uranus',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('uranus', 266000, 0.0039),
   },
   titania: {
     semiMajorAxisKm: 436298,
@@ -658,7 +796,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 29.5,
     periodDays: 8.705869,
     referencePlaneTiltDeg: 97.77,
-    kmPerSceneUnit: 21018.683845940704,
+    parentPoleId: 'uranus',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('uranus', 436298, 0.002),
   },
   oberon: {
     semiMajorAxisKm: 583511,
@@ -669,7 +808,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 76.8,
     periodDays: 13.463237,
     referencePlaneTiltDeg: 97.77,
-    kmPerSceneUnit: 21018.683845940704,
+    parentPoleId: 'uranus',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('uranus', 583511, 0.002),
   },
   larissa: {
     semiMajorAxisKm: 73548,
@@ -680,7 +820,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 0.55465,
     referencePlaneTiltDeg: 28.32,
-    kmPerSceneUnit: 16156.885787734116,
+    parentPoleId: 'neptune',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('neptune', 73548, 0.0014),
   },
   triton: {
     semiMajorAxisKm: 354800,
@@ -691,7 +832,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 178.1,
     periodDays: 5.876994,
     referencePlaneTiltDeg: 28.32,
-    kmPerSceneUnit: 16156.885787734116,
+    parentPoleId: 'neptune',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('neptune', 354800, 0),
   },
   proteus: {
     semiMajorAxisKm: 117646,
@@ -702,7 +844,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 1.122315,
     referencePlaneTiltDeg: 28.32,
-    kmPerSceneUnit: 16156.885787734116,
+    parentPoleId: 'neptune',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('neptune', 117646, 0.0005),
   },
   nereid: {
     semiMajorAxisKm: 5513400,
@@ -712,8 +855,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     inclinationDeg: 7.23,
     longitudeAscendingNodeDeg: 320,
     periodDays: 360.136,
-    referencePlaneTiltDeg: 28.32,
-    kmPerSceneUnit: 16156.885787734116,
+    referencePlaneTiltDeg: J2000_OBLIQUITY_DEG,
+    kmPerSceneUnit: satelliteKmPerSceneUnit('neptune', 5513400, 0.7507),
   },
   charon: {
     semiMajorAxisKm: 19596,
@@ -724,7 +867,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 6.38723,
     referencePlaneTiltDeg: 122.53,
-    kmPerSceneUnit: 5000,
+    parentPoleId: 'pluto',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('pluto', 19596, 0.0002),
   },
   styx: {
     semiMajorAxisKm: 42656,
@@ -735,7 +879,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 20.16155,
     referencePlaneTiltDeg: 122.53,
-    kmPerSceneUnit: 5000,
+    parentPoleId: 'pluto',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('pluto', 42656, 0.0058),
   },
   nix: {
     semiMajorAxisKm: 48694,
@@ -746,7 +891,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 24.85463,
     referencePlaneTiltDeg: 122.53,
-    kmPerSceneUnit: 5000,
+    parentPoleId: 'pluto',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('pluto', 48694, 0.002),
   },
   kerberos: {
     semiMajorAxisKm: 57783,
@@ -757,7 +903,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 32.16756,
     referencePlaneTiltDeg: 122.53,
-    kmPerSceneUnit: 5000,
+    parentPoleId: 'pluto',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('pluto', 57783, 0.003),
   },
   hydra: {
     semiMajorAxisKm: 64738,
@@ -768,7 +915,8 @@ export const SATELLITE_ELEMENTS: Record<SatelliteBodyId, SatelliteElements> = {
     longitudeAscendingNodeDeg: 0,
     periodDays: 38.20177,
     referencePlaneTiltDeg: 122.53,
-    kmPerSceneUnit: 5000,
+    parentPoleId: 'pluto',
+    kmPerSceneUnit: satelliteKmPerSceneUnit('pluto', 64738, 0.0059),
   },
 }
 
@@ -986,6 +1134,26 @@ function satellitePositionForMeanAnomaly(
     degreesToRadians(elements.longitudeAscendingNodeDeg),
   )
 
+  if (elements.parentPoleId) {
+    const basis = getBodyEquatorialBasis(elements.parentPoleId)
+    if (basis) {
+      return {
+        x:
+          localPlane.x * basis.xAxis.x +
+          localPlane.y * basis.yAxis.x +
+          localPlane.z * basis.zAxis.x,
+        y:
+          localPlane.x * basis.xAxis.y +
+          localPlane.y * basis.yAxis.y +
+          localPlane.z * basis.zAxis.y,
+        z:
+          localPlane.x * basis.xAxis.z +
+          localPlane.y * basis.yAxis.z +
+          localPlane.z * basis.zAxis.z,
+      }
+    }
+  }
+
   return rotateAroundX(localPlane, degreesToRadians(elements.referencePlaneTiltDeg))
 }
 
@@ -996,6 +1164,15 @@ export function getSatelliteScenePosition(
   if (!Number.isFinite(timeMs)) throw new Error(`Invalid simulation time: ${timeMs}`)
   const elements = SATELLITE_ELEMENTS[bodyId]
   if (!elements) throw new Error(`Missing satellite elements for: ${bodyId}`)
+  if (bodyId === 'moon') {
+    const moonAu = GeoMoon(new Date(timeMs))
+    const scale = AU_KM / elements.kmPerSceneUnit
+    return {
+      x: moonAu.x * scale,
+      y: moonAu.y * scale,
+      z: moonAu.z * scale,
+    }
+  }
   const elapsedDays = (timeMs - J2000_MS) / DAY_MS
   const meanAnomaly =
     degreesToRadians(elements.meanAnomalyAtEpochDeg) +
@@ -1033,11 +1210,21 @@ export function samplePlanetOrbitScene(
 export function sampleSatelliteOrbitScene(
   bodyId: SatelliteBodyId,
   segments: number,
+  timeMs = J2000_MS,
 ): CartesianPosition[] {
   if (!Number.isInteger(segments) || segments < 3) {
     throw new Error(`Orbit segments must be an integer >= 3: ${segments}`)
   }
   const elements = SATELLITE_ELEMENTS[bodyId]
+  if (bodyId === 'moon') {
+    const periodMs = elements.periodDays * DAY_MS
+    const points: CartesianPosition[] = []
+    for (let index = 0; index <= segments; index++) {
+      const t = timeMs + (index / segments) * periodMs
+      points.push(getSatelliteScenePosition('moon', t))
+    }
+    return points
+  }
   const points: CartesianPosition[] = []
   for (let index = 0; index <= segments; index++) {
     const eccentricAnomaly = (index / segments) * Math.PI * 2

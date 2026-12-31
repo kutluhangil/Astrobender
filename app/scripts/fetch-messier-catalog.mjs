@@ -1,0 +1,172 @@
+/**
+ * Generates src/lib/generated/messier-catalog.ts with exact J2000 coordinates,
+ * V magnitudes, constellations, and types for all 110 Messier deep-sky objects
+ * from OpenNGC (SIMBAD/NED/HyperLeda) paired with published NASA/SEDS distances
+ * and bilingual names.
+ */
+import { writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const OPENNGC_BASE = 'https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files'
+
+const DISTANCES_KLY = {
+  1: 6.5, 2: 37.5, 3: 33.9, 4: 7.2, 5: 24.5, 6: 1.6, 7: 0.98, 8: 4.1, 9: 25.8, 10: 14.3,
+  11: 6.2, 12: 15.7, 13: 22.2, 14: 30.3, 15: 33.6, 16: 5.7, 17: 5.5, 18: 4.9, 19: 28.7, 20: 4.1,
+  21: 4.25, 22: 10.6, 23: 2.15, 24: 10.0, 25: 2.0, 26: 5.16, 27: 1.36, 28: 17.9, 29: 4.0, 30: 27.1,
+  31: 2540, 32: 2490, 33: 2730, 34: 1.5, 35: 2.8, 36: 4.1, 37: 4.5, 38: 4.2, 39: 0.82, 40: 0.51,
+  41: 2.3, 42: 1.34, 43: 1.6, 44: 0.58, 45: 0.44, 46: 5.4, 47: 1.6, 48: 1.5, 49: 55900, 50: 3.2,
+  51: 23500, 52: 5.0, 53: 58.0, 54: 87.4, 55: 17.6, 56: 32.9, 57: 2.57, 58: 62000, 59: 51000, 60: 56700,
+  61: 52500, 62: 22.2, 63: 29300, 64: 17000, 65: 35000, 66: 31000, 67: 2.7, 68: 33.6, 69: 29.7, 70: 29.4,
+  71: 13.0, 72: 54.6, 73: 2.5, 74: 32000, 75: 67.5, 76: 2.5, 77: 47000, 78: 1.35, 79: 42.1, 80: 32.6,
+  81: 11800, 82: 11900, 83: 15200, 84: 60000, 85: 60000, 86: 52000, 87: 53500, 88: 47000, 89: 50000, 90: 58700,
+  91: 63000, 92: 26.7, 93: 3.6, 94: 16000, 95: 32600, 96: 31000, 97: 2.03, 98: 44400, 99: 45200, 100: 55000,
+  101: 20900, 102: 47000, 103: 8.5, 104: 31100, 105: 36600, 106: 23700, 107: 20.9, 108: 46000, 109: 83500, 110: 2690,
+}
+
+const TURKISH_NAMES = {
+  1: 'Yengeç Bulutsusu',
+  6: 'Kelebek Kümesi',
+  7: 'Batlamyus Kümesi',
+  8: 'Lagün Bulutsusu',
+  11: 'Yaban Ördeği Kümesi',
+  13: 'Büyük Herkül Kümesi',
+  16: 'Kartal Bulutsusu',
+  17: 'Omega Bulutsusu',
+  20: 'Üçlü Bulutsu',
+  24: 'Yay Yıldız Bulutu',
+  27: 'Halter Bulutsusu',
+  31: 'Andromeda Galaksisi',
+  32: 'Andromeda Uydu Galaksisi',
+  33: 'Üçgen Galaksisi',
+  40: 'Winnecke 4 Çift Yıldızı',
+  42: 'Büyük Orion Bulutsusu',
+  43: 'De Mairan Bulutsusu',
+  44: 'Arı Kovanı Kümesi',
+  45: 'Ülker (Pleiades)',
+  51: 'Girdap Galaksisi',
+  57: 'Halka Bulutsusu',
+  63: 'Ayçiçeği Galaksisi',
+  64: 'Siyah Göz Galaksisi',
+  74: 'Hayalet Galaksi',
+  76: 'Küçük Halter Bulutsusu',
+  77: 'Cetus A Galaksisi',
+  81: 'Bode Galaksisi',
+  82: 'Puro Galaksisi',
+  83: 'Güney Fırıldak Galaksisi',
+  87: 'Başak A (M87 Kara Delik Galaksisi)',
+  97: 'Baykuş Bulutsusu',
+  101: 'Fırıldak Galaksisi',
+  102: 'İğ Galaksisi',
+  104: 'Sombrero Galaksisi',
+  108: 'Sörf Tahtası Galaksisi',
+  110: 'Andromeda Eliptik Uydusu',
+}
+
+const ENGLISH_FALLBACK = {
+  40: 'Winnecke 4 Double Star',
+  102: 'Spindle Galaxy',
+  110: 'Edward Young Star / Andromeda Satellite',
+}
+
+function parseHms(s) {
+  const [h, m, sec] = s.split(':').map(Number)
+  return (h + m / 60 + sec / 3600) * 15
+}
+
+function parseDms(s) {
+  const sign = s.startsWith('-') ? -1 : 1
+  const [d, m, sec] = s.slice(1).split(':').map(Number)
+  return sign * (d + m / 60 + sec / 3600)
+}
+
+function mapKind(openNgcType) {
+  switch (openNgcType) {
+    case 'G':
+    case 'GGroup':
+    case 'GPair':
+      return 'galaxy'
+    case 'GCl':
+      return 'globular'
+    case 'OCl':
+    case '*Ass':
+      return 'open'
+    case 'PN':
+      return 'planetary'
+    case 'SNR':
+      return 'snr'
+    case '**':
+      return 'double'
+    default:
+      return 'nebula'
+  }
+}
+
+const [ngcCsv, addCsv] = await Promise.all([
+  fetch(`${OPENNGC_BASE}/NGC.csv`).then((r) => {
+    if (!r.ok) throw new Error(`NGC.csv HTTP ${r.status}`)
+    return r.text()
+  }),
+  fetch(`${OPENNGC_BASE}/addendum.csv`).then((r) => {
+    if (!r.ok) throw new Error(`addendum.csv HTTP ${r.status}`)
+    return r.text()
+  }),
+])
+
+const entries = new Map()
+for (const text of [ngcCsv, addCsv]) {
+  for (const line of text.split('\n').slice(1)) {
+    const cols = line.split(';')
+    if (cols.length < 29) continue
+    const mStr = (cols[23] || '').trim()
+    let m = /^\d+$/.test(mStr) ? parseInt(mStr, 10) : null
+    if (m === null && cols[0] === 'NGC5866') m = 102
+    if (m === null || m < 1 || m > 110 || entries.has(m)) continue
+    const rawCommon = (cols[28] || '').split(',')[0].trim()
+    const commonEn = rawCommon || ENGLISH_FALLBACK[m] || `Messier ${m}`
+    const commonTr = TURKISH_NAMES[m] || `Messier ${m}`
+    const vmag = cols[9] ? Number(cols[9]) : Number(cols[8] || 10)
+    entries.set(m, [
+      m,
+      cols[0],
+      mapKind(cols[1]),
+      Number(parseHms(cols[2]).toFixed(4)),
+      Number(parseDms(cols[3]).toFixed(4)),
+      cols[4],
+      Number(vmag.toFixed(2)),
+      DISTANCES_KLY[m] ?? 10,
+      commonEn,
+      commonTr,
+    ])
+  }
+}
+
+if (entries.size !== 110) {
+  throw new Error(`Expected 110 Messier objects, parsed ${entries.size}`)
+}
+
+const rows = [...entries.values()].sort((a, b) => a[0] - b[0])
+const output = `// Generated by scripts/fetch-messier-catalog.mjs — do not edit by hand.
+// Astrometry: OpenNGC (SIMBAD/NED/HyperLeda J2000); Distances: NASA Hubble Messier Catalog.
+
+export type MessierKind = 'galaxy' | 'globular' | 'open' | 'nebula' | 'planetary' | 'snr' | 'double'
+
+/** [messierNum, ngc, kind, raDeg, decDeg, constellation, vMag, distanceKly, nameEn, nameTr] */
+export type MessierTuple = readonly [
+  number,
+  string,
+  MessierKind,
+  number,
+  number,
+  string,
+  number,
+  number,
+  string,
+  string,
+]
+
+export const MESSIER_RAW: readonly MessierTuple[] = ${JSON.stringify(rows, null, 2)} as const
+`
+
+const outPath = fileURLToPath(new URL('../src/lib/generated/messier-catalog.ts', import.meta.url))
+writeFileSync(outPath, output)
+console.log(`Wrote ${rows.length} Messier objects to ${outPath}`)

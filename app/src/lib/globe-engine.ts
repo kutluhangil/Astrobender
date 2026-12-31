@@ -70,6 +70,14 @@ import { buildStarFieldBuffers, starMagnitude } from './star-catalog'
 import { buildDeepFieldStarBuffers } from './deep-field-stars'
 import { createDeepSpaceSkyDome, type DeepSpaceSkyDome } from './deep-space-sky'
 import {
+  createMessierSkyLayer,
+  type MessierSkyLayerRuntime,
+} from './messier-catalog'
+import {
+  getSurfaceFeaturesForBody,
+  type SurfaceFeature,
+} from './surface-features'
+import {
   createSurfaceSkyDome,
   type LocalSkyPhase,
   type SurfaceSkyDomeRuntime,
@@ -275,6 +283,12 @@ export interface CupolaObserverState {
   satIndex: number
   norad: number
   label: string
+}
+
+export interface ProjectedSurfaceFeature {
+  feature: SurfaceFeature
+  x: number
+  y: number
 }
 
 interface ActiveSurfaceView extends SurfaceObserverState {
@@ -1022,6 +1036,7 @@ export class GlobeEngine {
   private deepFieldStars: THREE.Points | null = null
   private deepFieldStarsMat: THREE.ShaderMaterial | null = null
   private deepSpaceSky: DeepSpaceSkyDome | null = null
+  private messierSkyLayer: MessierSkyLayerRuntime | null = null
   private surfaceSkyDome: SurfaceSkyDomeRuntime | null = null
   private surfaceStarVisibility = 1.0
   private surfaceTwinkle = 0.0
@@ -1442,6 +1457,8 @@ export class GlobeEngine {
     this.skyGroup.add(this.makeStars())
     this.deepFieldStars = this.makeDeepFieldStars()
     this.skyGroup.add(this.deepFieldStars)
+    this.messierSkyLayer = createMessierSkyLayer(undefined, this.renderer.getPixelRatio())
+    this.skyGroup.add(this.messierSkyLayer.points)
     this.surfaceSkyDome = createSurfaceSkyDome()
     this.skyGroup.add(this.surfaceSkyDome.mesh)
     this.scene.add(this.skyGroup)
@@ -2493,6 +2510,7 @@ export class GlobeEngine {
     for (const g of this.groups) g.mat.uniforms.uPixelRatio.value = dpr
     if (this.starsMat) this.starsMat.uniforms.uPixelRatio.value = dpr
     if (this.deepFieldStarsMat) this.deepFieldStarsMat.uniforms.uPixelRatio.value = dpr
+    this.messierSkyLayer?.setPixelRatio(dpr)
     for (const rt of this.planetRuntimes) rt.jupiterRing?.setPixelRatio(dpr, h)
     if (this.replacement) {
       for (const g of this.replacement) g.mat.uniforms.uPixelRatio.value = dpr
@@ -4489,6 +4507,80 @@ export class GlobeEngine {
 
   setConstellationsVisible(vis: boolean) {
     if (this.constellationGroup) this.constellationGroup.visible = vis
+  }
+
+  setMessierVisible(vis: boolean) {
+    if (this.messierSkyLayer) this.messierSkyLayer.points.visible = vis
+  }
+
+  /**
+   * Points the orbital camera outward toward an infinite J2000 equatorial
+   * celestial direction (RA/Dec) so the user can inspect a Messier DSO or
+   * nearby exoplanet host star directly on the celestial sphere.
+   */
+  lookAtEquatorialDirection(raDeg: number, decDeg: number) {
+    if (this.surfaceView) this.exitSurfaceView(false)
+    if (this.cupolaView) this.exitCupolaView(false)
+    this.flyToActive = false
+    const ra = (raDeg * Math.PI) / 180
+    const dec = (decDeg * Math.PI) / 180
+    const dir = new THREE.Vector3(
+      Math.cos(dec) * Math.cos(ra),
+      Math.cos(dec) * Math.sin(ra),
+      Math.sin(dec),
+    ).normalize()
+    const targetInfo = this.getTargetBodyInfo(this.focusTarget)
+    const anchor = targetInfo
+      ? targetInfo.mesh.getWorldPosition(new THREE.Vector3())
+      : new THREE.Vector3(0, 0, 0)
+    const dist = targetInfo ? Math.max(2.6, targetInfo.radius * 3.8) : 4.2
+    // Place camera on the opposite side of the anchor looking directly toward the J2000 direction
+    this.controls.target.copy(anchor)
+    this.camera.position.copy(anchor).addScaledVector(dir, -dist)
+    this.controls.update()
+  }
+
+  /**
+   * Projects front-hemisphere USGS/IAU geological features on `bodyId` into
+   * viewport pixel coordinates for lightweight 2D screen-space labels.
+   */
+  getProjectedSurfaceFeatures(bodyId: CelestialBodyId): ProjectedSurfaceFeature[] {
+    const features = getSurfaceFeaturesForBody(bodyId)
+    if (features.length === 0) return []
+    const info = this.getTargetBodyInfo(bodyId)
+    if (!info) return []
+    const rect = this.canvasRect
+    if (rect.width <= 0 || rect.height <= 0) return []
+
+    info.mesh.updateMatrixWorld(true)
+    const center = info.mesh.getWorldPosition(new THREE.Vector3())
+    const camPos = this.camera.position
+    // Only show surface feature labels once the body fills a readable fraction of the viewport
+    const camDist = camPos.distanceTo(center)
+    if (camDist > info.radius * 16) return []
+
+    const projected: ProjectedSurfaceFeature[] = []
+    const worldPt = new THREE.Vector3()
+    const normalW = new THREE.Vector3()
+    const toCam = new THREE.Vector3()
+    const ndc = new THREE.Vector3()
+
+    for (const feature of features) {
+      const localPt = latLonToBodyLocal(feature.lat, feature.lon, info.radius * 1.008)
+      worldPt.copy(localPt).applyMatrix4(info.mesh.matrixWorld)
+      normalW.copy(worldPt).sub(center).normalize()
+      toCam.copy(camPos).sub(worldPt).normalize()
+      // Cull back-hemisphere landmarks cleanly
+      if (normalW.dot(toCam) < 0.16) continue
+
+      ndc.copy(worldPt).project(this.camera)
+      if (ndc.z < -1 || ndc.z > 1) continue
+      const x = (ndc.x * 0.5 + 0.5) * rect.width
+      const y = (-ndc.y * 0.5 + 0.5) * rect.height
+      if (x < 40 || x > rect.width - 40 || y < 56 || y > rect.height - 96) continue
+      projected.push({ feature, x, y })
+    }
+    return projected
   }
 
   setAsteroidsVisible(vis: boolean) {

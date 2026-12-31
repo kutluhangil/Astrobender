@@ -28,6 +28,8 @@ const RESULT_ICONS: Record<UnifiedSearchResult['kind'], string> = {
   mission: '🚀',
   constellation: '✦',
   'sky-event': '🌠',
+  messier: '🌌',
+  'surface-feature': '🏷',
 }
 
 export default function SearchBox({

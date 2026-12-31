@@ -29,6 +29,10 @@ interface LayerPanelProps {
   probesVisible?: boolean
   onToggleConstellations?: () => void
   constellationsVisible?: boolean
+  onToggleMessier?: () => void
+  messierVisible?: boolean
+  onToggleSurfaceFeatures?: () => void
+  surfaceFeaturesVisible?: boolean
   onToggleAsteroids?: () => void
   asteroidsVisible?: boolean
   onToggleComets?: () => void
@@ -67,6 +71,10 @@ export default function LayerPanel({
   probesVisible = false,
   onToggleConstellations,
   constellationsVisible = false,
+  onToggleMessier,
+  messierVisible = false,
+  onToggleSurfaceFeatures,
+  surfaceFeaturesVisible = false,
   onToggleAsteroids,
   asteroidsVisible = false,
   onToggleComets,
@@ -179,6 +187,22 @@ export default function LayerPanel({
             }`}
           >
             ✨ {t(`Takımyıldızlar ${IAU_CONSTELLATIONS.length}`, `Constellations ${IAU_CONSTELLATIONS.length}`)}
+          </button>
+          <button
+            onClick={onToggleMessier}
+            className={`py-1 rounded border transition-all ${
+              messierVisible ? 'border-fuchsia-400/55 bg-fuchsia-400/20 text-fuchsia-100 font-semibold shadow-[0_0_8px_rgba(217,70,239,0.28)]' : 'border-white/5 bg-white/5 text-white/60'
+            }`}
+          >
+            🌌 {t('Messier DSO 110', 'Messier DSO 110')}
+          </button>
+          <button
+            onClick={onToggleSurfaceFeatures}
+            className={`py-1 rounded border transition-all ${
+              surfaceFeaturesVisible ? 'border-amber-400/55 bg-amber-400/20 text-amber-100 font-semibold shadow-[0_0_8px_rgba(245,158,11,0.25)]' : 'border-white/5 bg-white/5 text-white/60'
+            }`}
+          >
+            🏷️ {t('IAU Yüzey İsimleri', 'IAU Surface Names')}
           </button>
           <button
             onClick={onToggleAsteroids}

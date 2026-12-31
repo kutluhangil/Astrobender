@@ -24,6 +24,11 @@ import {
 import type { Eclipse } from '@/lib/eclipses'
 import type { Fireball } from '@/lib/nasa-feeds'
 import type { DeepSpaceProbe } from '@/lib/probes'
+import type { MessierObject } from '@/lib/messier-catalog'
+import {
+  surfaceFeatureKindLabel,
+  type SurfaceFeature,
+} from '@/lib/surface-features'
 import { useSimClock } from '@/hooks/useSimClock'
 import { useTleData } from '@/hooks/useTleData'
 import { usePropagator } from '@/hooks/usePropagator'
@@ -80,6 +85,8 @@ import {
 const ScaleSandboxModal = lazy(() => import('@/components/hud/ScaleSandboxModal'))
 const LandingSiteModal = lazy(() => import('@/components/hud/LandingSiteModal'))
 const IssCupolaOverlay = lazy(() => import('@/components/hud/IssCupolaOverlay'))
+const MessierInfoCard = lazy(() => import('@/components/hud/MessierInfoCard'))
+const SurfaceFeaturesOverlay = lazy(() => import('@/components/hud/SurfaceFeaturesOverlay'))
 const MissionTimelinePanel = lazy(() => import('@/components/hud/MissionTimelinePanel'))
 const EarthObservatoryPanel = lazy(() => import('@/components/hud/EarthObservatoryPanel'))
 const SmallBodiesPanel = lazy(() => import('@/components/hud/SmallBodiesPanel'))
@@ -173,6 +180,9 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   const [planetaryOrbitsVisible, setPlanetaryOrbitsVisible] = useState(() => initialDeepLink.layers.includes('orbits'))
   const [probesVisible, setProbesVisible] = useState(() => initialDeepLink.layers.includes('probes'))
   const [constellationsVisible, setConstellationsVisible] = useState(() => initialDeepLink.layers.includes('constellations'))
+  const [messierVisible, setMessierVisible] = useState(false)
+  const [selectedMessier, setSelectedMessier] = useState<MessierObject | null>(null)
+  const [surfaceFeaturesVisible, setSurfaceFeaturesVisible] = useState(false)
   const [cometsVisible, setCometsVisible] = useState(() => initialDeepLink.layers.includes('comets'))
   const [lagrangeVisible, setLagrangeVisible] = useState(() => initialDeepLink.layers.includes('lagrange'))
   const [missionTimelineOpen, setMissionTimelineOpen] = useState(() => initialDeepLink.layers.includes('timeline'))
@@ -673,6 +683,19 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     })
   }, [])
 
+  const handleToggleMessier = useCallback(() => {
+    setMessierVisible((v) => {
+      const next = !v
+      engineRef.current?.setMessierVisible(next)
+      if (!next) setSelectedMessier(null)
+      return next
+    })
+  }, [])
+
+  const handleToggleSurfaceFeatures = useCallback(() => {
+    setSurfaceFeaturesVisible((v) => !v)
+  }, [])
+
   const handleToggleAsteroids = useCallback(() => {
     setAsteroidsVisible((v) => {
       const next = !v
@@ -951,6 +974,26 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     )
   }, [clock, handleSelectBody, selectSat, uiLanguage])
 
+  const handleSelectSurfaceFeature = useCallback(
+    (feature: SurfaceFeature) => {
+      selectSat(null)
+      setSelectedMessier(null)
+      handleSelectBody(feature.bodyId)
+      const label = uiLanguage === 'tr' ? feature.nameTr : feature.name
+      window.requestAnimationFrame(() => {
+        engineRef.current?.showBodyCoordinate(feature.bodyId, feature.lat, feature.lon)
+        setSelectedPin({
+          lat: feature.lat,
+          lon: feature.lon,
+          text: `${label} (${surfaceFeatureKindLabel(feature.kind, uiLanguage)} · ${feature.diameterKm} km)`,
+          landingSite: null,
+        })
+      })
+      setSearchNotice(uiLanguage === 'tr' ? `${label} — ${feature.noteTr}` : `${label} — ${feature.noteEn}`)
+    },
+    [handleSelectBody, selectSat, uiLanguage],
+  )
+
   const handleSearchResult = useCallback((result: UnifiedSearchResult) => {
     setSearchNotice(null)
     switch (result.kind) {
@@ -1002,8 +1045,20 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
             ? `${result.title} · ${uiLanguage === 'tr' ? 'temsili yıldız çizgisi görünür' : 'representative star figure visible'}`
             : `${result.title} · ${uiLanguage === 'tr' ? 'IAU kataloğunda; resmî çizgi şekli yok' : 'IAU catalog; no official stick figure'}`,
         )
+        return
+      case 'messier':
+        setMessierVisible(true)
+        engineRef.current?.setMessierVisible(true)
+        setSelectedMessier(result.object)
+        setSelectedProbe(null)
+        selectSat(null)
+        engineRef.current?.lookAtEquatorialDirection(result.object.raDeg, result.object.decDeg)
+        return
+      case 'surface-feature':
+        setSurfaceFeaturesVisible(true)
+        handleSelectSurfaceFeature(result.feature)
     }
-  }, [handleSelectBody, handleSelectEarthEvent, handleSelectSkywatchEvent, selectSat, uiLanguage])
+  }, [handleSelectBody, handleSelectEarthEvent, handleSelectSkywatchEvent, handleSelectSurfaceFeature, selectSat, uiLanguage])
 
   // Apply deep-linked simulation clock time and speed once on boot.
   useEffect(() => {
@@ -1216,6 +1271,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
         }
         selectSat(null)
         setSelectedProbe(null)
+        setSelectedMessier(null)
         setTransferOpen(false)
         setLayersOpen(false)
         setMobilePlanetInfoOpen(false)
@@ -1461,6 +1517,10 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     missionTimelineVisible: missionTimelineOpen,
     onToggleConstellations: handleToggleConstellations,
     constellationsVisible,
+    onToggleMessier: handleToggleMessier,
+    messierVisible,
+    onToggleSurfaceFeatures: handleToggleSurfaceFeatures,
+    surfaceFeaturesVisible,
     onToggleAsteroids: handleToggleAsteroids,
     asteroidsVisible,
     onToggleEarthObservatory: handleToggleEarthObservatory,
@@ -2011,6 +2071,34 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
       >
         0 fps
       </div>
+
+      {/* ============ IAU GEOLOGICAL SURFACE FEATURES OVERLAY ============ */}
+      {surfaceFeaturesVisible && (
+        <LazyPanelBoundary language={uiLanguage} label={t('IAU Yüzey İsimleri', 'IAU Surface Names')}>
+          <SurfaceFeaturesOverlay
+            visible={surfaceFeaturesVisible}
+            bodyId={focusBody}
+            engineRef={engineRef}
+            onSelectFeature={handleSelectSurfaceFeature}
+            language={uiLanguage}
+          />
+        </LazyPanelBoundary>
+      )}
+
+      {/* ============ MESSIER DSO INFO CARD ============ */}
+      {selectedMessier && !selSat && (
+        <div className="fixed bottom-[92px] left-3 right-3 z-30 md:bottom-auto md:left-auto md:right-7 md:top-[84px]">
+          <LazyPanelBoundary language={uiLanguage} label="Messier DSO" onClose={() => setSelectedMessier(null)}>
+            <MessierInfoCard
+              object={selectedMessier}
+              simTimeMs={clock.getTime()}
+              observer={skywatchLocation.observer}
+              language={uiLanguage}
+              onClose={() => setSelectedMessier(null)}
+            />
+          </LazyPanelBoundary>
+        </div>
+      )}
 
       {/* ============ ISS CUPOLA VIEWPORT OVERLAY ============ */}
       {cupolaView && (

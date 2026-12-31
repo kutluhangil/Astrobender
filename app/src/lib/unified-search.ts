@@ -9,6 +9,12 @@ import {
   type NamedSmallBody,
 } from './jpl-small-bodies.ts'
 import { DEEP_SPACE_PROBES, type DeepSpaceProbe } from './probes.ts'
+import { MESSIER_OBJECTS, messierKindLabel, type MessierObject } from './messier-catalog.ts'
+import {
+  SURFACE_FEATURES,
+  surfaceFeatureKindLabel,
+  type SurfaceFeature,
+} from './surface-features.ts'
 import type { SatInfo } from './satellites.ts'
 import type { UiLanguage } from './ui-language.ts'
 import type { CelestialBodyId } from './planets.ts'
@@ -24,6 +30,8 @@ export type UnifiedSearchResult =
   | { kind: 'mission'; id: string; title: string; subtitle: string; probe: DeepSpaceProbe }
   | { kind: 'constellation'; id: string; title: string; subtitle: string; constellation: ConstellationCatalogEntry }
   | { kind: 'sky-event'; id: string; title: string; subtitle: string; event: SkyEvent }
+  | { kind: 'messier'; id: string; title: string; subtitle: string; object: MessierObject }
+  | { kind: 'surface-feature'; id: string; title: string; subtitle: string; feature: SurfaceFeature }
 
 export interface UnifiedSearchSources {
   satellites: SatInfo[]
@@ -48,6 +56,8 @@ const KIND_LABELS: Record<UnifiedSearchResult['kind'], [string, string]> = {
   mission: ['Görev', 'Mission'],
   constellation: ['Takımyıldız', 'Constellation'],
   'sky-event': ['Gökyüzü olayı', 'Skywatch event'],
+  messier: ['Messier DSO', 'Messier DSO'],
+  'surface-feature': ['IAU Yüzey Şekli', 'IAU Surface Feature'],
 }
 
 function normalize(value: string): string {
@@ -95,13 +105,14 @@ export function searchObservatory(
   if (normalizedQuery.length < 2) return []
   const ranked: RankedResult[] = []
 
-  const add = (result: UnifiedSearchResult, aliases: string[]) => {
+  const add = (result: UnifiedSearchResult, aliases: string[], tiePenalty = 0) => {
     const normalizedAliases = aliases.map(normalize).filter(Boolean)
     const searchable = normalizedAliases.join(' ')
-    const score = Math.min(
+    const rawScore = Math.min(
       matchScore(searchable, normalizedQuery),
       ...normalizedAliases.map((alias) => matchScore(alias, normalizedQuery)),
     )
+    const score = rawScore === 0 ? 0 : rawScore + tiePenalty
     if (Number.isFinite(score)) ranked.push({ result, searchable, score })
   }
 
@@ -198,6 +209,44 @@ export function searchObservatory(
       ),
       constellation,
     }, [constellation.name, constellation.abbreviation, constellation.englishName])
+  }
+
+  for (const obj of MESSIER_OBJECTS) {
+    const label = language === 'tr' ? obj.nameTr : obj.nameEn
+    add(
+      {
+        kind: 'messier',
+        id: `messier-${obj.id}`,
+        title: `${obj.id} · ${label}`,
+        subtitle: withKindLabel(
+          language,
+          'messier',
+          `${messierKindLabel(obj.kind, language)} · ${obj.mag.toFixed(1)} mag`,
+        ),
+        object: obj,
+      },
+      [obj.id, `M ${obj.num}`, `Messier ${obj.num}`, obj.ngc, obj.nameEn, obj.nameTr],
+      0.25,
+    )
+  }
+
+  for (const feature of SURFACE_FEATURES) {
+    const label = language === 'tr' ? feature.nameTr : feature.name
+    add(
+      {
+        kind: 'surface-feature',
+        id: `feature-${feature.id}`,
+        title: label,
+        subtitle: withKindLabel(
+          language,
+          'surface-feature',
+          `${surfaceFeatureKindLabel(feature.kind, language)} · ${feature.diameterKm} km`,
+        ),
+        feature,
+      },
+      [feature.name, feature.nameTr, feature.bodyId],
+      0.2,
+    )
   }
 
   return ranked

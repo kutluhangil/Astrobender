@@ -69,6 +69,8 @@ export type SourceDatasetId =
   | 'satellite-elements'
   | 'eclipses'
   | 'nasa-live-feeds'
+  | 'messier-catalog'
+  | 'surface-features'
 
 export interface SourceDataset {
   id: SourceDatasetId
@@ -228,6 +230,24 @@ const DATASETS: SourceDataset[] = [
     verifiedAt: '2026-11-28',
     maxAgeDays: SOURCE_REVIEW_MAX_AGE_DAYS,
     why: 'DONKI, Sentry, Scout, fireball, APOD, EPIC, Horizons and Exoplanet Archive refresh live; what needs review is the field contract each parser validates, which upstream can rename without notice.',
+  },
+  {
+    id: 'messier-catalog',
+    labelTr: 'Messier 110 DSO kataloğu',
+    labelEn: 'Messier 110 DSO catalog',
+    sourceUrl: 'https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/',
+    verifiedAt: '2026-12-31',
+    maxAgeDays: 3650,
+    why: 'The 110 Messier catalog entries and their J2000 OpenNGC/SIMBAD positions are permanent astronomical references.',
+  },
+  {
+    id: 'surface-features',
+    labelTr: 'IAU gezegen yüzey şekilleri',
+    labelEn: 'IAU planetary surface features',
+    sourceUrl: 'https://planetarynames.wr.usgs.gov/',
+    verifiedAt: '2026-12-31',
+    maxAgeDays: 3650,
+    why: 'IAU Gazetteer coordinates and names for major craters, maria, and mountains are permanent nomenclature records.',
   },
 ]
 

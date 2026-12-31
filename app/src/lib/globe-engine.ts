@@ -59,6 +59,18 @@ import {
   createSunPhotosphereMaterial,
   type SunEffectsRuntime,
 } from './sun-effects'
+import {
+  GLSL_ECLIPSE_OCCLUSION_FN,
+  GLSL_OREN_NAYAR_FN,
+  MAX_SURFACE_OCCLUDERS,
+  PARENT_PLANETSHINE,
+  PLANET_REGOLITH_PROFILES,
+  PLANET_RELIEF_STRENGTH,
+  PLANET_SUNSET_COLORS,
+  PLANET_TRANSIT_CASTERS,
+  PLANET_ZONAL_DRIFT_RATES,
+  solarAngularRadiusRad,
+} from './surface-shading'
 import { createSpacecraftModel } from './spacecraft-models'
 import {
   createSaturnRing,
@@ -238,6 +250,7 @@ interface PlanetRuntime {
   extraCloudsMat?: THREE.ShaderMaterial
   minorMoonPoints?: THREE.Points
   moons: PlanetRuntime[]
+  transitCasters: PlanetRuntime[]
   ensureLoaded?: () => void
   /** Detail-texture state, present only for bodies that ship a texture file. */
   lod?: TextureLodRuntime
@@ -358,12 +371,14 @@ const EARTH_VERT = /* glsl */ `
   #include <logdepthbuf_pars_vertex>
 varying vec2 vUv;
 varying vec3 vNormalW;
+varying vec3 vPoleW;
 varying vec3 vPosW;
 void main() {
   vUv = uv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vPosW = wp.xyz;
   vNormalW = normalize(mat3(modelMatrix) * normal);
+  vPoleW = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
   gl_Position = projectionMatrix * viewMatrix * wp;
   #include <logdepthbuf_vertex>
 }
@@ -378,27 +393,52 @@ uniform sampler2D uBump;
 uniform sampler2D uCloudsTex;
 uniform float uCloudOffset;
 uniform vec3 uSunDir;
+uniform float uSunAngularRadius;
+uniform vec4 uOccluders[${MAX_SURFACE_OCCLUDERS}];
+uniform int uOccluderCount;
 uniform float uTime;
 varying vec2 vUv;
 varying vec3 vNormalW;
+varying vec3 vPoleW;
 varying vec3 vPosW;
+
+${GLSL_ECLIPSE_OCCLUSION_FN}
 
 void main() {
 #include <logdepthbuf_fragment>
-  // Topography Bump normal perturbation
-  float bCenter = texture2D(uBump, vUv).r;
-  float bRight  = texture2D(uBump, vUv + vec2(0.0003, 0.0)).r;
-  float bUp     = texture2D(uBump, vUv + vec2(0.0, 0.0003)).r;
-  vec3 dNorm    = vec3((bCenter - bRight) * 3.5, (bCenter - bUp) * 3.5, 1.0);
-  vec3 n        = normalize(vNormalW + dNorm * 0.10);
+  vec3 baseN = normalize(vNormalW);
+  float specMask = texture2D(uSpec, vUv).r;
 
+  // Analytical spherical TBN bump perturbation on +Z-pole Earth sphere:
+  // T aligns strictly +u (East), B aligns strictly +v (North), masked off oceans.
+  vec3 n = baseN;
+  vec3 rawT = cross(normalize(vPoleW), baseN);
+  float tLen = length(rawT);
+  if (tLen > 0.02) {
+    vec3 T = rawT / tLen;
+    vec3 B = normalize(cross(baseN, T));
+    float du = 0.00045;
+    float dv = 0.00090;
+    float bEast  = texture2D(uBump, vec2(fract(vUv.x + du), vUv.y)).r;
+    float bWest  = texture2D(uBump, vec2(fract(vUv.x - du), vUv.y)).r;
+    float bNorth = texture2D(uBump, vec2(vUv.x, clamp(vUv.y + dv, 0.001, 0.999))).r;
+    float bSouth = texture2D(uBump, vec2(vUv.x, clamp(vUv.y - dv, 0.001, 0.999))).r;
+    float landMask = (1.0 - specMask * 0.92) * smoothstep(0.02, 0.14, tLen);
+    float dHdu = clamp((bEast - bWest) * 2.8 * landMask, -0.52, 0.52);
+    float dHdv = clamp((bNorth - bSouth) * 2.8 * landMask, -0.52, 0.52);
+    n = normalize(baseN - T * dHdu - B * dHdv);
+  }
+
+  float sdGeom = dot(baseN, uSunDir);
   float sd = dot(n, uSunDir);
-  float dayMix = smoothstep(-0.05, 0.15, sd);
-  
+  float dayMix = smoothstep(-0.05, 0.15, sdGeom);
+  float eclipseLight = evaluateEclipseSunlight(vPosW, uSunDir, uSunAngularRadius, uOccluders, uOccluderCount);
+  float solarVis = mix(0.05, 1.0, eclipseLight);
+
   // Day & Night textures
   vec3 dayT = texture2D(uDay, vUv).rgb;
   float luma = dot(dayT, vec3(0.299, 0.587, 0.114));
-  dayT = clamp(mix(vec3(luma), dayT, 1.25), 0.0, 1.0);
+  dayT = clamp(mix(vec3(luma), dayT, 1.22), 0.0, 1.0);
   vec3 nightT = texture2D(uNight, vUv).rgb * 1.15;
 
   // Soft cloud shadows projected onto land and oceans
@@ -406,25 +446,27 @@ void main() {
   float cloudDensity = texture2D(uCloudsTex, shadowUv).r;
   float cloudShadow = 1.0 - smoothstep(0.18, 0.85, cloudDensity) * 0.34 * dayMix;
 
-  float lit = clamp(sd * 1.1, 0.0, 1.0);
-  vec3 col = dayT * lit * 0.78 * cloudShadow + dayT * 0.02;
+  float lit = clamp(sd * 1.08, 0.0, 1.0) * smoothstep(-0.08, 0.06, sdGeom) * solarVis;
+  vec3 col = dayT * lit * 0.80 * cloudShadow + dayT * 0.02;
+  // Subtle warm atmospheric scatter inside solar eclipse penumbra/umbra
+  float eclipseTint = (1.0 - eclipseLight) * dayMix;
+  col += dayT * vec3(0.16, 0.09, 0.05) * eclipseTint * 0.25;
   col += nightT * (1.0 - dayMix) * 0.85;
 
   // Specular Ocean Sun Reflection (AM0 pure white sunlight, reddened only at twilight grazing angles)
-  float specMask = texture2D(uSpec, vUv).r;
   vec3 v = normalize(cameraPosition - vPosW);
   vec3 h = normalize(uSunDir + v);
-  float specAmount = pow(max(dot(n, h), 0.0), 42.0) * specMask * dayMix * cloudShadow;
+  float specAmount = pow(max(dot(n, h), 0.0), 42.0) * specMask * dayMix * cloudShadow * solarVis;
   float controlledSpec = min(specAmount, 0.35);
-  float twilightSpec = exp(-pow((sd - 0.025) / 0.13, 2.0));
+  float twilightSpec = exp(-pow((sdGeom - 0.025) / 0.13, 2.0));
   vec3 sunSpecColor = mix(vec3(1.0, 0.99, 0.97), vec3(1.0, 0.72, 0.45), twilightSpec * 0.65) * controlledSpec * 0.48;
   col += sunSpecColor;
 
-  // Rayleigh sunset twilight along terminator + atmosphere rim
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.5);
-  float twilight = exp(-pow((sd - 0.025) / 0.13, 2.0));
+  // Rayleigh sunset twilight along terminator + aerial atmosphere limb
+  float rim = pow(1.0 - max(dot(baseN, v), 0.0), 3.4);
+  float twilight = exp(-pow((sdGeom - 0.025) / 0.13, 2.0)) * solarVis;
   col += vec3(0.95, 0.42, 0.15) * twilight * 0.22 * (0.4 + 0.6 * rim);
-  col += vec3(0.20, 0.40, 0.72) * rim * (0.15 + 0.85 * dayMix) * 0.4;
+  col += vec3(0.20, 0.42, 0.76) * rim * (0.14 + 0.86 * dayMix * solarVis) * 0.42;
 
   // Soft clamp below HDR bloom threshold (1.15) so bright clouds/oceans stay crisp under AgX without blooming
   gl_FragColor = vec4(min(col, vec3(1.06)), 1.0);
@@ -480,9 +522,15 @@ const CLOUD_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 uniform sampler2D uCloudsTex;
 uniform vec3 uSunDir;
+uniform float uSunAngularRadius;
+uniform vec4 uOccluders[${MAX_SURFACE_OCCLUDERS}];
+uniform int uOccluderCount;
 varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vPosW;
+
+${GLSL_ECLIPSE_OCCLUSION_FN}
+
 void main() {
 #include <logdepthbuf_fragment>
   vec3 n = normalize(vNormalW);
@@ -492,8 +540,11 @@ void main() {
   
   if (cloudDensity < 0.05) discard;
 
-  float twilight = exp(-pow((sd - 0.01) / 0.13, 2.0));
-  vec3 cloudDay = vec3(0.96, 0.98, 1.0) * (0.35 + 0.65 * clamp(sd, 0.0, 1.0));
+  float eclipseLight = evaluateEclipseSunlight(vPosW, uSunDir, uSunAngularRadius, uOccluders, uOccluderCount);
+  float solarVis = mix(0.06, 1.0, eclipseLight);
+
+  float twilight = exp(-pow((sd - 0.01) / 0.13, 2.0)) * solarVis;
+  vec3 cloudDay = vec3(0.98, 0.985, 0.995) * (0.32 + 0.68 * clamp(sd, 0.0, 1.0)) * solarVis;
   cloudDay += vec3(0.95, 0.45, 0.18) * twilight * 0.28;
   vec3 cloudNight = vec3(0.04, 0.06, 0.12);
   vec3 col = mix(cloudNight, cloudDay, dayMix);
@@ -631,12 +682,14 @@ const MOON_VERT = /* glsl */ `
   #include <logdepthbuf_pars_vertex>
 varying vec2 vUv;
 varying vec3 vNormalW;
+varying vec3 vPoleW;
 varying vec3 vPosW;
 void main() {
   vUv = uv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vPosW = wp.xyz;
   vNormalW = normalize(mat3(modelMatrix) * normal);
+  vPoleW = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
   gl_Position = projectionMatrix * viewMatrix * wp;
   #include <logdepthbuf_vertex>
 }
@@ -648,47 +701,69 @@ uniform sampler2D uMoonTex;
 uniform sampler2D uMoonBump;
 uniform sampler2D uMoonSpec;
 uniform vec3 uSunDir;
+uniform float uSunAngularRadius;
+uniform vec4 uOccluders[${MAX_SURFACE_OCCLUDERS}];
+uniform int uOccluderCount;
+uniform float uEarthshineGain;
 uniform float uTime;
 varying vec2 vUv;
 varying vec3 vNormalW;
+varying vec3 vPoleW;
 varying vec3 vPosW;
+
+${GLSL_ECLIPSE_OCCLUSION_FN}
+${GLSL_OREN_NAYAR_FN}
 
 void main() {
 #include <logdepthbuf_fragment>
-  // Crater Bump topography normal perturbation
-  float bCenter = texture2D(uMoonBump, vUv).r;
-  float bRight  = texture2D(uMoonBump, vUv + vec2(0.0003, 0.0)).r;
-  float bUp     = texture2D(uMoonBump, vUv + vec2(0.0, 0.0003)).r;
-  vec3 dNorm    = vec3((bCenter - bRight) * 4.2, (bCenter - bUp) * 4.2, 1.0);
-  vec3 n        = normalize(vNormalW + dNorm * 0.12);
+  vec3 baseN = normalize(vNormalW);
 
-  float sd = dot(n, uSunDir);
-  float dayMix = smoothstep(-0.02, 0.06, sd);
-  
-  vec3 texCol = texture2D(uMoonTex, vUv).rgb;
-  float lit = clamp(sd * 1.15, 0.0, 1.0);
-  
-  // Base lunar surface color + subtle dark side earthshine
-  vec3 col = texCol * lit * 0.95 + texCol * 0.035;
+  // Analytical spherical TBN crater relief on +Z-pole lunar sphere.
+  vec3 n = baseN;
+  vec3 rawT = cross(normalize(vPoleW), baseN);
+  float tLen = length(rawT);
+  if (tLen > 0.02) {
+    vec3 T = rawT / tLen;
+    vec3 B = normalize(cross(baseN, T));
+    float du = 0.00045;
+    float dv = 0.00090;
+    float bEast  = texture2D(uMoonBump, vec2(fract(vUv.x + du), vUv.y)).r;
+    float bWest  = texture2D(uMoonBump, vec2(fract(vUv.x - du), vUv.y)).r;
+    float bNorth = texture2D(uMoonBump, vec2(vUv.x, clamp(vUv.y + dv, 0.001, 0.999))).r;
+    float bSouth = texture2D(uMoonBump, vec2(vUv.x, clamp(vUv.y - dv, 0.001, 0.999))).r;
+    float poleFade = smoothstep(0.02, 0.14, tLen);
+    float dHdu = clamp((bEast - bWest) * 3.4 * poleFade, -0.60, 0.60);
+    float dHdv = clamp((bNorth - bSouth) * 3.4 * poleFade, -0.60, 0.60);
+    n = normalize(baseN - T * dHdu - B * dHdv);
+  }
 
-  // Earthshine: Blue-cyan Earth light reflecting onto Moon's night side
-  vec3 earthDir = normalize(-vPosW);
-  float earthLit = max(dot(n, earthDir), 0.0);
-  vec3 earthshineColor = vec3(0.20, 0.48, 0.80) * earthLit * (1.0 - dayMix) * 0.22;
-  col += earthshineColor;
-
-  // Lunar regolith & impact melt specular reflection
-  float specMask = texture2D(uMoonSpec, vUv).r;
   vec3 v = normalize(cameraPosition - vPosW);
+  float sdGeom = dot(baseN, uSunDir);
+  float dayGeom = smoothstep(-0.06, 0.08, sdGeom);
+  float eclipseLight = evaluateEclipseSunlight(vPosW, uSunDir, uSunAngularRadius, uOccluders, uOccluderCount);
+
+  vec3 texCol = texture2D(uMoonTex, vUv).rgb;
+  // Physical Oren-Nayar + Lommel-Seeliger porous lunar regolith photometry.
+  float regolithDiff = orenNayarRegolith(n, uSunDir, v, 0.88, 0.92) * dayGeom;
+  vec3 col = texCol * regolithDiff * 0.94 * eclipseLight + texCol * 0.018;
+
+  // Coppery-red Rayleigh atmospheric refraction ("Blood Moon") inside Earth's umbra.
+  float umbraAmount = (1.0 - eclipseLight) * dayGeom;
+  col += texCol * vec3(0.46, 0.12, 0.045) * umbraAmount * 0.72;
+
+  // Phase-dependent Earthshine: blue-white Earth reflection onto the Moon's night hemisphere.
+  vec3 earthDir = normalize(-vPosW);
+  float earthLit = max(dot(baseN, earthDir), 0.0);
+  float nightMask = 1.0 - dayGeom * eclipseLight;
+  col += texCol * vec3(0.28, 0.54, 0.88) * earthLit * nightMask * uEarthshineGain;
+
+  // Subtle crystalline micro-glint from lunar regolith/impact glass (non-plastic).
+  float specMask = texture2D(uMoonSpec, vUv).r;
   vec3 h = normalize(uSunDir + v);
-  float specAmount = pow(max(dot(n, h), 0.0), 28.0) * specMask * dayMix;
-  col += vec3(0.9, 0.92, 1.0) * specAmount * 0.7;
+  float specAmount = pow(max(dot(n, h), 0.0), 22.0) * specMask * dayGeom * eclipseLight;
+  col += vec3(0.98, 0.98, 1.0) * specAmount * 0.09;
 
-  // Subtle lunar exosphere rim glow
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 4.5);
-  col += vec3(0.70, 0.78, 0.95) * rim * 0.10;
-
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(min(col, vec3(1.06)), 1.0);
 }
 `
 
@@ -1018,6 +1093,11 @@ export class GlobeEngine {
         uCloudsTex: { value: dayTex },
         uCloudOffset: { value: 0 },
         uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+        uSunAngularRadius: { value: solarAngularRadiusRad('earth') },
+        uOccluders: {
+          value: Array.from({ length: MAX_SURFACE_OCCLUDERS }, () => new THREE.Vector4()),
+        },
+        uOccluderCount: { value: 1 },
         uTime: { value: 0 },
       },
       vertexShader: EARTH_VERT,
@@ -1146,6 +1226,11 @@ export class GlobeEngine {
       uniforms: {
         uCloudsTex: { value: cloudsTex },
         uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+        uSunAngularRadius: { value: solarAngularRadiusRad('earth') },
+        uOccluders: {
+          value: Array.from({ length: MAX_SURFACE_OCCLUDERS }, () => new THREE.Vector4()),
+        },
+        uOccluderCount: { value: 1 },
       },
       vertexShader: CLOUD_VERT,
       fragmentShader: CLOUD_FRAG,
@@ -1197,6 +1282,12 @@ export class GlobeEngine {
         uMoonBump: { value: moonBumpTex },
         uMoonSpec: { value: moonSpecTex },
         uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+        uSunAngularRadius: { value: solarAngularRadiusRad('moon') },
+        uOccluders: {
+          value: Array.from({ length: MAX_SURFACE_OCCLUDERS }, () => new THREE.Vector4()),
+        },
+        uOccluderCount: { value: 1 },
+        uEarthshineGain: { value: 0.16 },
         uTime: { value: 0 },
       },
       vertexShader: MOON_VERT,
@@ -1448,6 +1539,11 @@ export class GlobeEngine {
         ? loader.load(`${import.meta.env.BASE_URL}textures/${def.ring.texture}`)
         : null
     const isGasOrCloudWorld = ['jupiter', 'saturn', 'uranus', 'neptune', 'venus', 'titan'].includes(def.id)
+    const regolithProfile = PLANET_REGOLITH_PROFILES[def.id] ?? { sigma: 0, regolith: 0 }
+    const reliefStrength = isGasOrCloudWorld ? 0.0 : (PLANET_RELIEF_STRENGTH[def.id] ?? 0.24)
+    const zonalRate = PLANET_ZONAL_DRIFT_RATES[def.id] ?? 0.0
+    const sunsetColor = PLANET_SUNSET_COLORS[def.id] ?? [0, 0, 0]
+    const hasSunset = PLANET_SUNSET_COLORS[def.id] !== undefined
 
     const geo = new THREE.SphereGeometry(def.radius, def.segments, def.segments)
     geo.rotateX(Math.PI / 2) // poles -> +z
@@ -1457,13 +1553,27 @@ export class GlobeEngine {
         uTint: {
           value: new THREE.Vector3(...(def.surfaceTint ?? [1, 1, 1])),
         },
-        uAmbient: { value: def.parent ? 0.30 : 0.06 },
+        uAmbient: { value: def.parent ? 0.10 : 0.045 },
         uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+        uSunAngularRadius: { value: solarAngularRadiusRad(def.id, def.parent) },
+        uOccluders: {
+          value: Array.from({ length: MAX_SURFACE_OCCLUDERS }, () => new THREE.Vector4()),
+        },
+        uOccluderCount: { value: 0 },
         uTime: { value: 0 },
-        uBumpStrength: { value: isGasOrCloudWorld ? 0.0 : 0.28 },
-        uLimbDarkening: { value: isGasOrCloudWorld ? 0.38 : 0.0 },
+        uDriftHours: { value: 0 },
+        uZonalRate: { value: zonalRate },
+        uBumpStrength: { value: reliefStrength },
+        uRoughness: { value: regolithProfile.sigma },
+        uRegolith: { value: regolithProfile.regolith },
+        uLimbDarkening: { value: isGasOrCloudWorld ? 0.36 : 0.0 },
         uAtmoScatterColor: { value: new THREE.Vector3(...(def.atmosphereColor ?? [0, 0, 0])) },
-        uAtmoScatterStrength: { value: def.atmosphereColor ? 0.22 : 0.0 },
+        uAtmoScatterStrength: { value: def.atmosphereColor ? 0.28 : 0.0 },
+        uSunsetColor: { value: new THREE.Vector3(...sunsetColor) },
+        uSunsetStrength: { value: hasSunset ? 0.26 : 0.0 },
+        uPlanetshineDir: { value: new THREE.Vector3(0, 0, 1) },
+        uPlanetshineColor: { value: new THREE.Vector3(0, 0, 0) },
+        uRingshine: { value: def.id === 'saturn' ? 0.042 : 0.0 },
         uRingShadowEnabled: { value: saturnRingTex ? 1.0 : 0.0 },
         uRingShadowTex: { value: saturnRingTex ?? tex },
         uRingInner: { value: def.ring ? def.radius * def.ring.innerRadius : 1.0 },
@@ -1492,11 +1602,23 @@ export class GlobeEngine {
         uniform vec3 uTint;
         uniform float uAmbient;
         uniform vec3 uSunDir;
+        uniform float uSunAngularRadius;
+        uniform vec4 uOccluders[${MAX_SURFACE_OCCLUDERS}];
+        uniform int uOccluderCount;
         uniform float uTime;
+        uniform float uDriftHours;
+        uniform float uZonalRate;
         uniform float uBumpStrength;
+        uniform float uRoughness;
+        uniform float uRegolith;
         uniform float uLimbDarkening;
         uniform vec3 uAtmoScatterColor;
         uniform float uAtmoScatterStrength;
+        uniform vec3 uSunsetColor;
+        uniform float uSunsetStrength;
+        uniform vec3 uPlanetshineDir;
+        uniform vec3 uPlanetshineColor;
+        uniform float uRingshine;
         uniform float uRingShadowEnabled;
         uniform sampler2D uRingShadowTex;
         uniform float uRingInner;
@@ -1507,37 +1629,68 @@ export class GlobeEngine {
         varying vec3 vNormalW;
         varying vec3 vPosW;
 
-        float texLuma(vec2 uvCoord) {
-          return dot(texture2D(uTex, uvCoord).rgb, vec3(0.299, 0.587, 0.114));
-        }
+        ${GLSL_ECLIPSE_OCCLUSION_FN}
+        ${GLSL_OREN_NAYAR_FN}
 
         void main() {
         #include <logdepthbuf_fragment>
-          vec3 sampled = texture2D(uTex, vUv).rgb;
+          vec2 sampleUv = vUv;
+          if (abs(uZonalRate) > 1e-6) {
+            // Latitude-dependent equatorial super-rotation & alternating zonal jets.
+            float latNorm = vUv.y * 2.0 - 1.0;
+            float jetProfile = (1.0 - latNorm * latNorm) + 0.16 * sin(latNorm * 14.0);
+            sampleUv.x = fract(vUv.x + jetProfile * uZonalRate * uDriftHours);
+          }
+
+          vec3 sampled = texture2D(uTex, sampleUv).rgb;
           vec3 texCol = clamp(sampled * uTint, 0.0, 1.0);
           vec3 baseN = normalize(vNormalW);
           vec3 n = baseN;
 
+          // Scale-invariant normalized screen-space Mikkelsen micro-relief (zero extra texture reads).
           if (uBumpStrength > 0.01) {
-            float h = dot(sampled, vec3(0.299, 0.587, 0.114));
             vec3 dpx = dFdx(vPosW);
             vec3 dpy = dFdy(vPosW);
-            vec3 r1 = cross(dpy, baseN);
-            vec3 r2 = cross(baseN, dpx);
-            float det = dot(dpx, r1);
-            if (abs(det) > 1e-10) {
-              float hx = texLuma(vUv + vec2(0.0012, 0.0));
-              float hy = texLuma(vUv + vec2(0.0, 0.0012));
-              float dhx = (hx - h) * uBumpStrength;
-              float dhy = (hy - h) * uBumpStrength;
-              vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
-              n = normalize(abs(det) * baseN - grad * 0.45);
+            float lenX = length(dpx);
+            float lenY = length(dpy);
+            if (lenX > 1e-10 && lenY > 1e-10) {
+              vec3 vSigmaX = dpx / lenX;
+              vec3 vSigmaY = dpy / lenY;
+              vec3 r1 = cross(vSigmaY, baseN);
+              vec3 r2 = cross(baseN, vSigmaX);
+              float fFaceDir = gl_FrontFacing ? 1.0 : -1.0;
+              float det = dot(vSigmaX, r1) * fFaceDir;
+              if (abs(det) > 1e-6) {
+                float lum = dot(sampled, vec3(0.299, 0.587, 0.114));
+                float dHx = clamp(dFdx(lum) * uBumpStrength, -0.35, 0.35);
+                float dHy = clamp(dFdy(lum) * uBumpStrength, -0.35, 0.35);
+                vec3 grad = sign(det) * (dHx * r1 + dHy * r2);
+                n = normalize(abs(det) * baseN - grad);
+              }
             }
           }
 
+          vec3 viewDir = normalize(cameraPosition - vPosW);
           float litGeom = dot(baseN, uSunDir);
-          float lit = dot(n, uSunDir);
-          float day = smoothstep(-0.15, 0.35, lit) * smoothstep(-0.14, 0.12, litGeom);
+          float dayGeom = smoothstep(-0.12, 0.12, litGeom);
+
+          // Mutual moon-planet eclipse shadows (umbra & penumbra).
+          float eclipseLight = evaluateEclipseSunlight(
+            vPosW,
+            uSunDir,
+            uSunAngularRadius,
+            uOccluders,
+            uOccluderCount
+          );
+
+          // Diffuse illumination: Oren-Nayar + Lommel-Seeliger regolith on solid worlds,
+          // soft atmospheric cosine scatter on gas giants and cloud-shrouded worlds.
+          float directDiff;
+          if (uRoughness > 0.01 || uRegolith > 0.01) {
+            directDiff = orenNayarRegolith(n, uSunDir, viewDir, uRoughness, uRegolith) * dayGeom;
+          } else {
+            directDiff = smoothstep(-0.14, 0.34, dot(n, uSunDir)) * dayGeom;
+          }
 
           float ringShade = 1.0;
           if (uRingShadowEnabled > 0.5 && litGeom > -0.05) {
@@ -1549,18 +1702,41 @@ export class GlobeEngine {
                 if (rHit >= uRingInner && rHit <= uRingOuter) {
                   float rt = (rHit - uRingInner) / max(uRingOuter - uRingInner, 1e-4);
                   float rAlpha = texture2D(uRingShadowTex, vec2(rt, 0.5)).a;
-                  ringShade = 1.0 - rAlpha * 0.72;
+                  ringShade = 1.0 - rAlpha * 0.78;
                 }
               }
             }
           }
 
-          vec3 viewDir = normalize(cameraPosition - vPosW);
           float ndv = max(dot(baseN, viewDir), 0.0);
           float limb = uLimbDarkening > 0.01 ? pow(max(ndv, 0.08), uLimbDarkening) : 1.0;
-          float fresnel = pow(1.0 - ndv, 3.2) * smoothstep(-0.1, 0.45, litGeom) * uAtmoScatterStrength;
+          float rim = pow(1.0 - ndv, 3.0);
+          float twilight = exp(-pow((litGeom - 0.02) / 0.14, 2.0)) * eclipseLight;
 
-          vec3 col = texCol * (uAmbient + (1.0 - uAmbient) * day * ringShade) * limb + uAtmoScatterColor * fresnel;
+          // Aerial atmospheric perspective & terminator twilight scatter.
+          vec3 aerialTint = mix(uAtmoScatterColor, uSunsetColor, twilight * 0.55);
+          float fresnel = rim * smoothstep(-0.12, 0.42, litGeom) * eclipseLight * uAtmoScatterStrength;
+
+          float directShadow = ringShade * mix(0.035, 1.0, eclipseLight);
+          vec3 col = texCol * (uAmbient + (1.0 - uAmbient) * directDiff * directShadow) * limb;
+          col += texCol * uSunsetColor * twilight * uSunsetStrength * 0.45;
+          col += aerialTint * fresnel;
+
+          // Secondary reflected planetshine onto moons (Jupitershine / Saturnshine / etc.).
+          float pDot = max(dot(baseN, uPlanetshineDir), 0.0);
+          if (pDot > 0.0) {
+            float nightMask = 1.0 - dayGeom * eclipseLight * 0.85;
+            col += texCol * uPlanetshineColor * pDot * nightMask;
+          }
+
+          // Warm ringshine bouncing onto Saturn's night hemisphere mid-latitudes.
+          if (uRingshine > 0.001) {
+            float nightHem = smoothstep(0.05, -0.35, litGeom);
+            float ringElev = abs(dot(baseN, uRingNormal));
+            float midLat = smoothstep(0.04, 0.28, ringElev) * (1.0 - smoothstep(0.72, 0.98, ringElev));
+            col += texCol * vec3(0.95, 0.90, 0.80) * (uRingshine * nightHem * midLat);
+          }
+
           gl_FragColor = vec4(min(col, vec3(1.06)), 1.0);
         }
       `,
@@ -1592,11 +1768,13 @@ export class GlobeEngine {
     if (def.shapeScale) mesh.scale.set(...def.shapeScale)
     this.scene.add(mesh)
 
-    // Atmosphere rim glow — smooth, soft atmospheric haze
+    // Atmosphere rim glow — physical Rayleigh/Mie limb + terminator twilight scatter
     let atmo: THREE.Mesh | undefined
     if (def.atmosphereColor) {
       const [ar, ag, ab] = def.atmosphereColor
-      const atmoGeo = new THREE.SphereGeometry(def.radius * 1.025, 64, 64)
+      const [sr, sg, sb] = hasSunset ? sunsetColor : def.atmosphereColor
+      const atmoScale = def.id === 'titan' ? 1.055 : def.id === 'venus' ? 1.035 : 1.028
+      const atmoGeo = new THREE.SphereGeometry(def.radius * atmoScale, 64, 64)
       const atmoMat = new THREE.ShaderMaterial({
         uniforms: {
           uSunDir: { value: new THREE.Vector3(1, 0, 0) },
@@ -1621,11 +1799,18 @@ export class GlobeEngine {
           varying vec3 vPosW;
           void main() {
           #include <logdepthbuf_fragment>
+            vec3 n = normalize(vNormalW);
             vec3 v = normalize(cameraPosition - vPosW);
-            float rim = pow(1.0 - max(dot(vNormalW, v), 0.0), 3.5);
-            float sunLit = max(dot(vNormalW, uSunDir) * 0.5 + 0.5, 0.2);
-            float alpha = rim * 0.42 * sunLit;
-            gl_FragColor = vec4(${ar.toFixed(2)}, ${ag.toFixed(2)}, ${ab.toFixed(2)}, alpha);
+            // BackSide normals point outward; limb peaks near grazing dot(n, v) ~ 0.
+            float rim = pow(clamp(1.0 - abs(dot(n, v)), 0.0, 1.0), 3.2);
+            float sunDot = dot(n, uSunDir);
+            float sunLit = smoothstep(-0.28, 0.42, sunDot);
+            float twilight = exp(-pow((sunDot - 0.02) / 0.17, 2.0));
+            vec3 dayCol = vec3(${ar.toFixed(2)}, ${ag.toFixed(2)}, ${ab.toFixed(2)});
+            vec3 twCol = vec3(${sr.toFixed(2)}, ${sg.toFixed(2)}, ${sb.toFixed(2)});
+            vec3 col = mix(dayCol, twCol, twilight * 0.52);
+            float alpha = rim * (0.06 + 0.44 * sunLit + 0.22 * twilight);
+            gl_FragColor = vec4(col, alpha);
           }
         `,
         transparent: true,
@@ -1810,6 +1995,15 @@ export class GlobeEngine {
       moonRTs.push(moonRT)
     }
 
+    const casterIds = PLANET_TRANSIT_CASTERS[def.id] ?? []
+    const transitCasters: PlanetRuntime[] = []
+    for (const casterId of casterIds) {
+      const match = moonRTs.find((m) => m.def.id === casterId)
+      if (match && transitCasters.length < MAX_SURFACE_OCCLUDERS) {
+        transitCasters.push(match)
+      }
+    }
+
     const remainingMoonCount = Math.max(
       0,
       (def.knownMoonCount ?? moonRTs.length) - moonRTs.length,
@@ -1833,6 +2027,7 @@ export class GlobeEngine {
       extraCloudsMat,
       minorMoonPoints,
       moons: moonRTs,
+      transitCasters,
       ensureLoaded,
       lod,
     }
@@ -2675,14 +2870,37 @@ export class GlobeEngine {
     const moonPosition = getSatelliteScenePosition('moon', simMs)
     this.moon.position.set(moonPosition.x, moonPosition.y, moonPosition.z)
     this.moon.rotation.z = Math.atan2(-moonPosition.y, -moonPosition.x)
-    ;(this.moonMat.uniforms.uSunDir.value as THREE.Vector3).copy(
-      this.earthMat.uniforms.uSunDir.value as THREE.Vector3,
+    const earthSunDir = this.earthMat.uniforms.uSunDir.value as THREE.Vector3
+    ;(this.moonMat.uniforms.uSunDir.value as THREE.Vector3).copy(earthSunDir)
+
+    // Mutual Earth–Moon angular-disc eclipse occluders + phase-dependent Earthshine.
+    ;(this.earthMat.uniforms.uOccluders.value as THREE.Vector4[])[0].set(
+      moonPosition.x,
+      moonPosition.y,
+      moonPosition.z,
+      MOON_RADIUS,
     )
+    ;(this.cloudsMat.uniforms.uOccluders.value as THREE.Vector4[])[0].set(
+      moonPosition.x,
+      moonPosition.y,
+      moonPosition.z,
+      MOON_RADIUS,
+    )
+    ;(this.moonMat.uniforms.uOccluders.value as THREE.Vector4[])[0].set(0, 0, 0, EARTH_R_SCENE)
+    const moonDist = Math.hypot(moonPosition.x, moonPosition.y, moonPosition.z) || 1
+    const earthPhaseFromMoon =
+      0.5 +
+      0.5 *
+        ((moonPosition.x * earthSunDir.x +
+          moonPosition.y * earthSunDir.y +
+          moonPosition.z * earthSunDir.z) /
+          moonDist)
+    this.moonMat.uniforms.uEarthshineGain.value = 0.04 + 0.24 * Math.max(0, earthPhaseFromMoon)
 
     // ── Planet Orbit Animation ────────────────────────────────────────────
     const sunPos = this.sun.position
     for (const prt of this.planetRuntimes) {
-      this.animatePlanet(prt, simMs, sunPos, null, planetPositions)
+      this.animatePlanet(prt, simMs, sunPos, null, 0, planetPositions)
     }
 
     if (this.asteroidSwarm && (this.asteroidSwarm.mainBelt.visible || this.asteroidSwarm.kuiperBelt.visible)) {
@@ -2898,6 +3116,7 @@ export class GlobeEngine {
     simMs: number,
     sunPos: THREE.Vector3,
     parentPos: THREE.Vector3 | null,
+    parentRadius: number,
     planetPositions: ReturnType<typeof getGeocentricScenePositions>,
   ) {
     const { def, mesh, mat, moons } = prt
@@ -2937,12 +3156,21 @@ export class GlobeEngine {
     if (bodySunDir.lengthSq() < 0.001) bodySunDir.set(1, 0, 0)
     const nowS = performance.now() * 0.001
     mat.uniforms.uTime.value = nowS
+    mat.uniforms.uDriftHours.value = this.reducedMotion ? 0 : (simMs - J2000_MS) / 3_600_000
     ;(mat.uniforms.uSunDir.value as THREE.Vector3).copy(bodySunDir)
     ;(mat.uniforms.uPlanetCenter.value as THREE.Vector3).copy(mesh.position)
-    ;(mat.uniforms.uRingNormal.value as THREE.Vector3)
+    const ringNormal = (mat.uniforms.uRingNormal.value as THREE.Vector3)
       .set(0, 0, 1)
       .applyQuaternion(prt.poleQuat)
       .normalize()
+    if (def.id === 'saturn') {
+      const sunRingElev = Math.abs(bodySunDir.dot(ringNormal))
+      mat.uniforms.uRingshine.value = 0.018 + 0.036 * sunRingElev
+    }
+    if (prt.atmo) {
+      const atmoMat = prt.atmo.material as THREE.ShaderMaterial
+      ;(atmoMat.uniforms.uSunDir.value as THREE.Vector3).copy(bodySunDir)
+    }
     if (prt.extraCloudsMat) {
       prt.extraCloudsMat.uniforms.uTime.value = this.reducedMotion ? 0 : nowS
       ;(prt.extraCloudsMat.uniforms.uSunDir.value as THREE.Vector3).copy(bodySunDir)
@@ -2969,8 +3197,49 @@ export class GlobeEngine {
       prt.bandRing.update(bodySunDir, mesh.position, spinZ)
     }
 
+    // Moon receives parent-planet eclipse umbra + phase-dependent parent planetshine.
+    if (def.parent && parentPos && parentRadius > 0) {
+      const occluders = mat.uniforms.uOccluders.value as THREE.Vector4[]
+      occluders[0].set(parentPos.x, parentPos.y, parentPos.z, parentRadius)
+      mat.uniforms.uOccluderCount.value = 1
+
+      const shine = PARENT_PLANETSHINE[def.parent]
+      if (shine) {
+        const toParent = this.tmpVec2.copy(parentPos).sub(mesh.position)
+        const dist = toParent.length()
+        if (dist > 1e-4) {
+          toParent.divideScalar(dist)
+          ;(mat.uniforms.uPlanetshineDir.value as THREE.Vector3).copy(toParent)
+          // Parent phase as seen from moon: +1 when moon lies toward Sun from parent.
+          const parentPhase = Math.max(0, 0.5 - 0.5 * toParent.dot(bodySunDir))
+          const gain = shine.intensity * (0.14 + 0.86 * parentPhase)
+          ;(mat.uniforms.uPlanetshineColor.value as THREE.Vector3).set(
+            shine.color[0] * gain,
+            shine.color[1] * gain,
+            shine.color[2] * gain,
+          )
+        }
+      }
+    }
+
     for (const m of moons) {
-      this.animatePlanet(m, simMs, sunPos, mesh.position, planetPositions)
+      this.animatePlanet(m, simMs, sunPos, mesh.position, def.radius, planetPositions)
+    }
+
+    // Host planet receives real-time transit eclipse shadows from its major moons
+    // (evaluated after moons update above, so transit discs have zero frame lag).
+    if (!def.parent && prt.transitCasters.length > 0) {
+      const occluders = mat.uniforms.uOccluders.value as THREE.Vector4[]
+      for (let i = 0; i < prt.transitCasters.length; i++) {
+        const caster = prt.transitCasters[i]
+        occluders[i].set(
+          caster.mesh.position.x,
+          caster.mesh.position.y,
+          caster.mesh.position.z,
+          caster.def.radius,
+        )
+      }
+      mat.uniforms.uOccluderCount.value = prt.transitCasters.length
     }
   }
 

@@ -25,6 +25,12 @@ import { useTleData } from '@/hooks/useTleData'
 import { usePropagator } from '@/hooks/usePropagator'
 import { describeTleFreshness } from '@/lib/tle-freshness'
 import { textureBytesToMib } from '@/lib/texture-lod'
+import {
+  GRAPHICS_QUALITY_PROFILES,
+  loadGraphicsQuality,
+  saveGraphicsQuality,
+  type GraphicsQuality,
+} from '@/lib/graphics-quality'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import IdentityBlock from '@/components/hud/IdentityBlock'
 import ClockCard from '@/components/hud/ClockCard'
@@ -195,6 +201,8 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   // visible rather than a silent drop in the record count.
   const [satelliteThinning, setSatelliteThinning] = useState(1)
   const [residentTextureBytes, setResidentTextureBytes] = useState(0)
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() => loadGraphicsQuality())
+  const [effectiveDpr, setEffectiveDpr] = useState(1)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => initialDeepLink.theme ?? 'dark')
   const [uiLanguage, setUiLanguage] = useState<UiLanguage>(
     () => initialDeepLink.lang ?? initialLanguage ?? 'tr',
@@ -239,6 +247,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
       if (!engine) return
       setSatelliteThinning(engine.getSatelliteThinning())
       setResidentTextureBytes(engine.getResidentTextureBytes())
+      setEffectiveDpr(engine.getEffectiveDpr())
     }, 1000)
     return () => clearInterval(id)
   }, [])
@@ -653,6 +662,13 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     })
   }, [])
 
+  const handleChangeGraphicsQuality = useCallback((quality: GraphicsQuality) => {
+    setGraphicsQuality(quality)
+    saveGraphicsQuality(quality)
+    engineRef.current?.setGraphicsQuality(quality)
+    if (engineRef.current) setEffectiveDpr(engineRef.current.getEffectiveDpr())
+  }, [])
+
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark'
@@ -1005,6 +1021,8 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
       orbitProvider,
       footprintProvider,
     })
+    engine.setGraphicsQuality(graphicsQuality)
+    setEffectiveDpr(engine.getEffectiveDpr())
     if (initialDeepLink.theme === 'light') engine.setTheme('light')
     if (initialDeepLink.layers.includes('orbits')) engine.setPlanetaryOrbitsVisible(true)
     if (initialDeepLink.layers.includes('probes')) engine.setProbesVisible(true)
@@ -1226,6 +1244,16 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
             }]
           : []),
         {
+          id: 'render-pipeline',
+          label: t('Görüntü hattı', 'Render pipeline'),
+          value: `HDR · AgX · ${effectiveDpr.toFixed(2)}× (${pickLanguage(
+            uiLanguage,
+            GRAPHICS_QUALITY_PROFILES[graphicsQuality].labelTr,
+            GRAPHICS_QUALITY_PROFILES[graphicsQuality].labelEn,
+          )})`,
+          tone: 'normal' as const,
+        },
+        {
           id: 'tle-epoch',
           label: t('GP epoch yaşı', 'GP epoch age'),
           value: `${tleAge(dataset.epochMs, Date.now())} · ${dataset.source}`,
@@ -1351,6 +1379,8 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     skywatchVisible: skywatchOpen,
     onToggleTransfer: handleToggleTransfer,
     transferVisible: transferOpen,
+    graphicsQuality,
+    onChangeGraphicsQuality: handleChangeGraphicsQuality,
   }
 
   if (!webglOk) {

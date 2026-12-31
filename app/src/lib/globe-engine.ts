@@ -65,6 +65,11 @@ import {
   textureLodAction,
   type TextureLodAction,
 } from './texture-lod'
+import {
+  GRAPHICS_QUALITY_PROFILES,
+  computeEffectiveDpr,
+  type GraphicsQuality,
+} from './graphics-quality'
 import { LANDING_SITES, findLandingSiteNear, type LandingSite } from './landing-sites'
 import { createAsteroidSwarm, type AsteroidSwarm } from './asteroids'
 import {
@@ -414,7 +419,8 @@ void main() {
   col += vec3(0.95, 0.42, 0.15) * twilight * 0.22 * (0.4 + 0.6 * rim);
   col += vec3(0.20, 0.40, 0.72) * rim * (0.15 + 0.85 * dayMix) * 0.4;
 
-  gl_FragColor = vec4(min(col, vec3(0.94)), 1.0);
+  // Soft clamp below HDR bloom threshold (1.15) so bright clouds/oceans stay crisp under AgX without blooming
+  gl_FragColor = vec4(min(col, vec3(1.06)), 1.0);
 }
 `
 
@@ -486,7 +492,7 @@ void main() {
   vec3 col = mix(cloudNight, cloudDay, dayMix);
 
   float alpha = smoothstep(0.05, 0.85, cloudDensity) * 0.78;
-  gl_FragColor = vec4(min(col, vec3(0.94)), alpha);
+  gl_FragColor = vec4(min(col, vec3(1.06)), alpha);
 }
 `
 
@@ -867,7 +873,7 @@ export class GlobeEngine {
   /** hidden replacement set during a dataset swap (old groups keep rendering) */
   private replacement: GroupRuntime[] | null = null
   private desiredVisible: boolean[] = []
-  private qualityCap = 1.25
+  private qualityPreset: GraphicsQuality = 'auto'
   private appliedW = 0
   private appliedH = 0
   private appliedDpr = 0
@@ -923,6 +929,9 @@ export class GlobeEngine {
       logarithmicDepthBuffer: true,
       powerPreference: 'high-performance',
     })
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.toneMapping = THREE.AgXToneMapping
+    this.renderer.toneMappingExposure = 1.05
     this.renderer.setClearColor(0x000000, 1)
     container.appendChild(this.renderer.domElement)
 
@@ -1436,11 +1445,20 @@ export class GlobeEngine {
     this.signalCone.visible = false
     this.scene.add(this.signalCone)
 
-    // --- Bloom at half resolution: saves 1 full-res render pass on every frame ---
-    // Bloom is blurry by nature so half-res is visually indistinguishable
-    this.composer = new EffectComposer(this.renderer)
+    // --- 16-bit HalfFloat HDR + WebGL2 hardware MSAA EffectComposer ---
+    // Running the composer on a HalfFloatType multisampled target preserves true
+    // HDR dynamic range for the Sun/stars (> 1.15) while eliminating jagged edges
+    // on planetary limbs and orbit arcs; OutputPass applies AgXToneMapping once.
+    const msaaSamples = this.renderer.capabilities.isWebGL2
+      ? Math.min(4, this.renderer.capabilities.maxSamples || 4)
+      : 0
+    const hdrRenderTarget = new THREE.WebGLRenderTarget(initW, initH, {
+      type: THREE.HalfFloatType,
+      samples: msaaSamples,
+    })
+    this.composer = new EffectComposer(this.renderer, hdrRenderTarget)
     this.composer.addPass(new RenderPass(this.scene, this.camera))
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(Math.ceil(initW / 2), Math.ceil(initH / 2)), 0.45, 0.25, 0.98)
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.36, 0.42, 1.15)
     this.composer.addPass(this.bloom)
     this.composer.addPass(new OutputPass())
     this.applySize()
@@ -1582,7 +1600,7 @@ export class GlobeEngine {
           float fresnel = pow(1.0 - ndv, 3.2) * smoothstep(-0.1, 0.45, litGeom) * uAtmoScatterStrength;
 
           vec3 col = texCol * (uAmbient + (1.0 - uAmbient) * day * ringShade) * limb + uAtmoScatterColor * fresnel;
-          gl_FragColor = vec4(min(col, vec3(0.94)), 1.0);
+          gl_FragColor = vec4(min(col, vec3(1.06)), 1.0);
         }
       `,
     })
@@ -2022,16 +2040,35 @@ export class GlobeEngine {
   }
 
   /**
-   * Pixel-budget DPR control: a 4K/high-DPI viewport with EffectComposer +
-   * bloom can otherwise allocate several hundred MB of framebuffers and lose
-   * the WebGL context on integrated GPUs.
+   * Pixel-budget DPR control: honours the user's graphics quality preset while
+   * bounding total framebuffer pixels so integrated GPUs never lose context.
    */
   private computeDpr(w: number, h: number): number {
-    const pixelBudgetDpr = Math.sqrt(25_000_000 / (w * h))
-    return Math.max(
-      0.5,
-      Math.min(window.devicePixelRatio || 1, this.qualityCap, pixelBudgetDpr),
+    return computeEffectiveDpr(
+      w,
+      h,
+      window.devicePixelRatio || 1,
+      this.qualityPreset,
+      this.dprReduced,
     )
+  }
+
+  /** Applies the selected graphics quality preset and refreshes pixel ratio + HDR bloom. */
+  setGraphicsQuality(preset: GraphicsQuality) {
+    this.qualityPreset = preset
+    this.dprReduced = false
+    this.frameTimes.length = 0
+    this.applySize()
+    this.syncBloomStrength()
+  }
+
+  getEffectiveDpr(): number {
+    return this.appliedDpr || 1
+  }
+
+  private syncBloomStrength() {
+    const scale = GRAPHICS_QUALITY_PROFILES[this.qualityPreset].bloomScale
+    this.bloom.strength = (this.currentTheme === 'light' ? 0.2 : 0.36) * scale
   }
 
   /** Apply container size + DPR; a no-op when neither actually changed. */
@@ -2517,9 +2554,9 @@ export class GlobeEngine {
     if (this.frameTimes.length >= 120) {
       const avg = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length
       this.frameTimes.length = 0
-      if (avg > 40 && this.qualityCap > 1) {
+      const profile = GRAPHICS_QUALITY_PROFILES[this.qualityPreset]
+      if (avg > profile.degradeFrameMs && this.appliedDpr > 1) {
         this.dprReduced = true
-        this.qualityCap = 1
         this.applySize()
       }
     }
@@ -3149,9 +3186,10 @@ export class GlobeEngine {
           this.starsMat.needsUpdate = true
         }
       }
-      this.bloom.strength = 0.2
-      this.bloom.radius = 0.12
-      this.bloom.threshold = 1.05
+      this.renderer.toneMappingExposure = 1.12
+      this.bloom.radius = 0.16
+      this.bloom.threshold = 1.35
+      this.syncBloomStrength()
     } else {
       // Deep Dark Space Theme
       this.scene.background = null
@@ -3167,9 +3205,10 @@ export class GlobeEngine {
           this.starsMat.needsUpdate = true
         }
       }
-      this.bloom.strength = 0.45
-      this.bloom.radius = 0.25
-      this.bloom.threshold = 0.98
+      this.renderer.toneMappingExposure = 1.05
+      this.bloom.radius = 0.42
+      this.bloom.threshold = 1.15
+      this.syncBloomStrength()
     }
     for (const rt of this.planetRuntimes) {
       rt.jupiterRing?.setTheme(theme)

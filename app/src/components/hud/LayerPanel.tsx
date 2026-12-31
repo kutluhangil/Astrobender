@@ -9,6 +9,11 @@ import {
   IAU_CONSTELLATIONS_SOURCE_URL,
 } from '@/lib/constellations'
 import { BRIGHT_STAR_COUNT, BRIGHT_STAR_MAGNITUDE_LIMIT } from '@/lib/star-catalog'
+import {
+  GRAPHICS_QUALITY_ORDER,
+  GRAPHICS_QUALITY_PROFILES,
+  type GraphicsQuality,
+} from '@/lib/graphics-quality'
 import { pickLanguage, type UiLanguage } from '@/lib/ui-language'
 
 interface LayerPanelProps {
@@ -42,6 +47,8 @@ interface LayerPanelProps {
   skywatchVisible?: boolean
   onToggleTransfer?: () => void
   transferVisible?: boolean
+  graphicsQuality?: GraphicsQuality
+  onChangeGraphicsQuality?: (quality: GraphicsQuality) => void
   language?: UiLanguage
 }
 
@@ -76,6 +83,8 @@ export default function LayerPanel({
   skywatchVisible = false,
   onToggleTransfer,
   transferVisible = false,
+  graphicsQuality = 'auto',
+  onChangeGraphicsQuality,
   language = 'tr',
 }: LayerPanelProps) {
   const t = (tr: string, en: string) => pickLanguage(language, tr, en)
@@ -101,6 +110,41 @@ export default function LayerPanel({
           {audioPlaying ? `🔊 ${t('Ortam Açık', 'Ambient On')}` : `🔇 ${t('Sessiz', 'Mute')}`}
         </button>
       </div>
+
+      {/* Graphics Quality Preset (HDR · AgX · MSAA) */}
+      {onChangeGraphicsQuality && (
+        <div className="border-t border-white/5 pt-2">
+          <div className="mb-1 flex items-center justify-between font-mono text-[9px] uppercase tracking-[0.2em] text-slate-500">
+            <span>{t('Grafik Kalitesi', 'Graphics Quality')}</span>
+            <span className="text-[8px] text-cyan-300/70">HDR · AgX</span>
+          </div>
+          <div
+            role="group"
+            aria-label={t('Grafik kalitesi', 'Graphics quality')}
+            className="grid grid-cols-3 gap-1 font-mono text-[9px]"
+          >
+            {GRAPHICS_QUALITY_ORDER.map((id) => {
+              const profile = GRAPHICS_QUALITY_PROFILES[id]
+              const active = graphicsQuality === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChangeGraphicsQuality(id)}
+                  className={`rounded border py-1 transition-all ${
+                    active
+                      ? 'border-cyan-400/60 bg-cyan-400/20 font-semibold text-cyan-100 shadow-[0_0_8px_rgba(34,211,238,0.22)]'
+                      : 'border-white/5 bg-white/5 text-white/60 hover:bg-white/10'
+                  }`}
+                >
+                  {language === 'tr' ? profile.labelTr : profile.labelEn}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Cosmic Layers Toggles */}
       <div className="border-t border-white/5 pt-2">

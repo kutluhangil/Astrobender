@@ -57,6 +57,14 @@ import {
   type SolarCmeWaveRuntime,
 } from './space-weather-effects'
 import {
+  createMagnetosphere,
+  type MagnetosphereRuntime,
+} from './magnetosphere'
+import {
+  createHeliosphere,
+  type HeliosphereRuntime,
+} from './heliosphere'
+import {
   getLagrangePoints,
   getLagrangeScenePosition,
   sampleTrojanCloud,
@@ -1001,6 +1009,8 @@ export class GlobeEngine {
   private fireballMarkers: THREE.Group
   private auroraOverlay: THREE.Points
   private earthAuroraCurtains: EarthAuroraRuntime
+  private magnetosphere: MagnetosphereRuntime
+  private heliosphere: HeliosphereRuntime
   private solarCmeWave: SolarCmeWaveRuntime
   private liveKpIndex = 2.5
   private cmeImpactBoost = 0
@@ -1307,6 +1317,15 @@ export class GlobeEngine {
     // Volumetric 3D polar aurora curtains aligned with Earth's geomagnetic dipole
     this.earthAuroraCurtains = createEarthAuroraCurtains(EARTH_R_SCENE)
     this.earth.add(this.earthAuroraCurtains.group)
+
+    // Earth Magnetosphere (bow shock, magnetopause, tail) & 1:1 Van Allen radiation belts
+    this.magnetosphere = createMagnetosphere(EARTH_R_SCENE)
+    this.scene.add(this.magnetosphere.windGroup)
+    this.earth.add(this.magnetosphere.beltsGroup)
+
+    // Sun-anchored Heliosphere (90 AU Termination Shock, 122 AU Heliopause, schematic Oort Cloud)
+    this.heliosphere = createHeliosphere()
+    this.scene.add(this.heliosphere.group)
 
     // Expanding 3D solar coronal mass ejection (CME) shockwave shell
     this.solarCmeWave = createSolarCmeWave()
@@ -3134,6 +3153,13 @@ export class GlobeEngine {
       this.currentTheme,
       this.reducedMotion,
     )
+    this.magnetosphere.update(
+      nowS,
+      earthSunDir,
+      this.liveKpIndex + this.cmeImpactBoost * 3.5,
+      this.reducedMotion,
+    )
+    this.heliosphere.update(nowS, this.sun.position, this.reducedMotion)
 
     // Mutual Earth–Moon angular-disc eclipse occluders + phase-dependent Earthshine.
     ;(this.earthMat.uniforms.uOccluders.value as THREE.Vector4[])[0].set(
@@ -4511,6 +4537,14 @@ export class GlobeEngine {
 
   setMessierVisible(vis: boolean) {
     if (this.messierSkyLayer) this.messierSkyLayer.points.visible = vis
+  }
+
+  setMagnetosphereVisible(vis: boolean) {
+    this.magnetosphere.setVisible(vis)
+  }
+
+  setHeliosphereVisible(vis: boolean) {
+    this.heliosphere.setVisible(vis)
   }
 
   /**

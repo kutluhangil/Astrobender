@@ -1,5 +1,7 @@
 import { COMETS } from '@/lib/comets'
 import { LAGRANGE_POINTS, MPC_TROJAN_URL, NASA_LAGRANGE_URL } from '@/lib/lagrange'
+import { VAN_ALLEN_SOURCE_URL } from '@/lib/magnetosphere'
+import { HELIOSPHERE_SOURCE_URL } from '@/lib/heliosphere'
 import { UI_GROUPS } from '@/lib/satellites'
 import {
   BRIGHT_STAR_CATALOG_SOURCE_URL,
@@ -33,6 +35,10 @@ interface LayerPanelProps {
   messierVisible?: boolean
   onToggleSurfaceFeatures?: () => void
   surfaceFeaturesVisible?: boolean
+  onToggleMagnetosphere?: () => void
+  magnetosphereVisible?: boolean
+  onToggleHeliosphere?: () => void
+  heliosphereVisible?: boolean
   onToggleAsteroids?: () => void
   asteroidsVisible?: boolean
   onToggleComets?: () => void
@@ -75,6 +81,10 @@ export default function LayerPanel({
   messierVisible = false,
   onToggleSurfaceFeatures,
   surfaceFeaturesVisible = false,
+  onToggleMagnetosphere,
+  magnetosphereVisible = false,
+  onToggleHeliosphere,
+  heliosphereVisible = false,
   onToggleAsteroids,
   asteroidsVisible = false,
   onToggleComets,
@@ -205,6 +215,22 @@ export default function LayerPanel({
             🏷️ {t('IAU Yüzey İsimleri', 'IAU Surface Names')}
           </button>
           <button
+            onClick={onToggleMagnetosphere}
+            className={`py-1 rounded border transition-all ${
+              magnetosphereVisible ? 'border-sky-400/55 bg-sky-400/20 text-sky-100 font-semibold shadow-[0_0_8px_rgba(56,189,248,0.28)]' : 'border-white/5 bg-white/5 text-white/60'
+            }`}
+          >
+            🧲 {t('Manyetosfer & Van Allen', 'Magnetosphere & Belts')}
+          </button>
+          <button
+            onClick={onToggleHeliosphere}
+            className={`py-1 rounded border transition-all ${
+              heliosphereVisible ? 'border-teal-400/55 bg-teal-400/20 text-teal-100 font-semibold shadow-[0_0_8px_rgba(45,212,191,0.28)]' : 'border-white/5 bg-white/5 text-white/60'
+            }`}
+          >
+            🫧 {t('Heliosfer & Oort', 'Heliosphere & Oort')}
+          </button>
+          <button
             onClick={onToggleAsteroids}
             className={`py-1 rounded border transition-all ${
               asteroidsVisible ? 'border-amber-500/50 bg-amber-500/20 text-amber-200 font-semibold shadow-[0_0_8px_rgba(245,158,11,0.3)]' : 'border-white/5 bg-white/5 text-white/60'
@@ -307,6 +333,32 @@ export default function LayerPanel({
                 {t('MPC Trojan listesi', 'MPC Trojan list')} ↗
               </a>
             </div>
+          </div>
+        )}
+        {magnetosphereVisible && (
+          <div className="mt-1.5 rounded-md border border-sky-400/25 bg-sky-400/5 px-2 py-1.5 font-mono text-[8px] leading-relaxed text-sky-100/85">
+            <p>
+              {t(
+                '1:1 Dünya yarıçapı ölçeğinde: Şok cephesi (~13,5 R_E), Manyetopoz (~10,2 R_E, canlı Kp ile sıkışır), iç proton (1,2–2,5 R_E) ve dış elektron (3,4–6,2 R_E) Van Allen kuşakları.',
+                'At 1:1 Earth-radius scale: Bow Shock (~13.5 R_E), Magnetopause (~10.2 R_E, compressing live with Kp), inner proton (1.2–2.5 R_E) and outer electron (3.4–6.2 R_E) Van Allen belts.',
+              )}
+            </p>
+            <a href={VAN_ALLEN_SOURCE_URL} target="_blank" rel="noreferrer" className="mt-1 inline-flex text-sky-200 hover:text-sky-100">
+              NASA Van Allen Probes ↗
+            </a>
+          </div>
+        )}
+        {heliosphereVisible && (
+          <div className="mt-1.5 rounded-md border border-teal-400/25 bg-teal-400/5 px-2 py-1.5 font-mono text-[8px] leading-relaxed text-teal-100/85">
+            <p>
+              {t(
+                'Sıkıştırılmış AU eğrisinde Termination Shock (~90 AU) ve Heliopoz (~122 AU; Voyager 1 & 2 dışındadır). Dış Oort Bulutu (~2.000–100.000 AU) şematik kabuk olarak çizilir.',
+                'On the compressed AU curve: Termination Shock (~90 AU) and Heliopause (~122 AU; Voyager 1 & 2 sit outside). The outer Oort Cloud (~2,000–100,000 AU) is drawn as a schematic shell.',
+              )}
+            </p>
+            <a href={HELIOSPHERE_SOURCE_URL} target="_blank" rel="noreferrer" className="mt-1 inline-flex text-teal-200 hover:text-teal-100">
+              NASA Voyager Interstellar ↗
+            </a>
           </div>
         )}
         {cometsVisible && (

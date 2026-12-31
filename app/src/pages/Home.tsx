@@ -183,6 +183,8 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   const [messierVisible, setMessierVisible] = useState(false)
   const [selectedMessier, setSelectedMessier] = useState<MessierObject | null>(null)
   const [surfaceFeaturesVisible, setSurfaceFeaturesVisible] = useState(false)
+  const [magnetosphereVisible, setMagnetosphereVisible] = useState(false)
+  const [heliosphereVisible, setHeliosphereVisible] = useState(false)
   const [cometsVisible, setCometsVisible] = useState(() => initialDeepLink.layers.includes('comets'))
   const [lagrangeVisible, setLagrangeVisible] = useState(() => initialDeepLink.layers.includes('lagrange'))
   const [missionTimelineOpen, setMissionTimelineOpen] = useState(() => initialDeepLink.layers.includes('timeline'))
@@ -695,6 +697,26 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   const handleToggleSurfaceFeatures = useCallback(() => {
     setSurfaceFeaturesVisible((v) => !v)
   }, [])
+
+  const handleToggleMagnetosphere = useCallback(() => {
+    setMagnetosphereVisible((v) => {
+      const next = !v
+      engineRef.current?.setMagnetosphereVisible(next)
+      return next
+    })
+  }, [])
+
+  const handleToggleHeliosphere = useCallback(() => {
+    setHeliosphereVisible((v) => {
+      const next = !v
+      engineRef.current?.setHeliosphereVisible(next)
+      if (next && !probesVisible) {
+        setProbesVisible(true)
+        engineRef.current?.setProbesVisible(true)
+      }
+      return next
+    })
+  }, [probesVisible])
 
   const handleToggleAsteroids = useCallback(() => {
     setAsteroidsVisible((v) => {
@@ -1521,6 +1543,10 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     messierVisible,
     onToggleSurfaceFeatures: handleToggleSurfaceFeatures,
     surfaceFeaturesVisible,
+    onToggleMagnetosphere: handleToggleMagnetosphere,
+    magnetosphereVisible,
+    onToggleHeliosphere: handleToggleHeliosphere,
+    heliosphereVisible,
     onToggleAsteroids: handleToggleAsteroids,
     asteroidsVisible,
     onToggleEarthObservatory: handleToggleEarthObservatory,

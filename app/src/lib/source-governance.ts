@@ -71,6 +71,8 @@ export type SourceDatasetId =
   | 'nasa-live-feeds'
   | 'messier-catalog'
   | 'surface-features'
+  | 'magnetosphere'
+  | 'heliosphere'
 
 export interface SourceDataset {
   id: SourceDatasetId
@@ -248,6 +250,24 @@ const DATASETS: SourceDataset[] = [
     verifiedAt: '2026-12-31',
     maxAgeDays: 3650,
     why: 'IAU Gazetteer coordinates and names for major craters, maria, and mountains are permanent nomenclature records.',
+  },
+  {
+    id: 'magnetosphere',
+    labelTr: 'Manyetosfer ve Van Allen kuşakları',
+    labelEn: 'Magnetosphere & Van Allen belts',
+    sourceUrl: 'https://science.nasa.gov/mission/van-allen-probes/',
+    verifiedAt: '2026-12-31',
+    maxAgeDays: 3650,
+    why: 'The Shue magnetopause model and Van Allen radiation belt shell radii are established space-physics references.',
+  },
+  {
+    id: 'heliosphere',
+    labelTr: 'Heliosfer ve yıldızlararası sınırlar',
+    labelEn: 'Heliosphere & interstellar boundaries',
+    sourceUrl: 'https://science.nasa.gov/mission/voyager/interstellar-mission/',
+    verifiedAt: '2026-12-31',
+    maxAgeDays: 3650,
+    why: 'Voyager 1/2 termination shock (~90 AU) and heliopause (~122 AU) crossing distances are settled mission measurements.',
   },
 ]
 

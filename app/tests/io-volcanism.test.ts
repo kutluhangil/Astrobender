@@ -37,15 +37,21 @@ test('Io volcanism renders 4 named calderas and deterministic ballistic umbrella
   assert.doesNotMatch(source, /Math\.random\(/)
 })
 
-test('Jupiter Io plasma torus tilts to magnetic equator and fades at interplanetary distance', () => {
+test('Jupiter Io plasma torus is hidden by default, tilts to magnetic equator, and fades at distance when enabled', () => {
   const torus = createIoPlasmaTorus(52.6, 10.97)
   assert.ok(Math.abs(torus.mesh.rotation.x - JUPITER_MAGNETIC_TILT_RAD) < 1e-6)
+  assert.equal(torus.mesh.visible, false)
 
-  torus.update(5, 80, 'dark', false)
+  // Stays hidden in default natural-light view
+  torus.update(5, 80, 'dark', false, false)
+  assert.equal(torus.mesh.visible, false)
+
+  // Visible with soft volumetric glow when Magnetosphere & Plasma overlay is enabled
+  torus.update(5, 80, 'dark', false, true)
   assert.equal(torus.mesh.visible, true)
   const nearOpacity = (torus.mesh.material as THREE.ShaderMaterial).uniforms.uOpacity.value as number
-  assert.ok(nearOpacity > 0.04)
+  assert.ok(nearOpacity > 0.05)
 
-  torus.update(5, 800, 'dark', false)
+  torus.update(5, 800, 'dark', false, true)
   assert.equal(torus.mesh.visible, false)
 })

@@ -155,10 +155,10 @@ export function buildJupiterRingRockSamples(
       band = picked.band
     }
 
-    const baseSize = truncatedPowerLawSize(rand(), 0.055, 0.34, 1.55) * sizeUnit
+    const baseSize = truncatedPowerLawSize(rand(), 0.018, 0.11, 1.8) * sizeUnit
     const verticalScale =
-      band === 'halo' ? 0.075 : band === 'main' ? 0.036 : band === 'amalthea' ? 0.052 : 0.065
-    const zOffset = gaussian(rand) * planetRadius * verticalScale * (baseSize > 0.18 * sizeUnit ? 0.65 : 1)
+      band === 'halo' ? 0.055 : band === 'main' ? 0.016 : band === 'amalthea' ? 0.032 : 0.042
+    const zOffset = gaussian(rand) * planetRadius * verticalScale * (baseSize > 0.06 * sizeUnit ? 0.65 : 1)
 
     const az = rand() * Math.PI * 2
     const zAxis = rand() * 2 - 1
@@ -440,8 +440,8 @@ void main() {
   float shine = max(dot(n, toPlanet), 0.0) * max(dot(-toPlanet, uSunDir), 0.0) * 0.2;
   vec3 viewDir = normalize(cameraPosition - vWorld);
   float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 2.5) * (0.2 + 0.8 * sun) * 0.24;
-  vec3 rockCol = vColor * (1.12 * lit + 0.065 + shine + rim) * vTone * uThemeDim;
-  gl_FragColor = vec4(min(rockCol, vec3(0.92)), 1.0);
+  vec3 rockCol = vColor * (0.78 * lit + 0.035 + shine + rim) * vTone * uThemeDim * 0.72;
+  gl_FragColor = vec4(min(rockCol, vec3(0.68)), 1.0);
 }
 `
 
@@ -606,8 +606,8 @@ export function createJupiterRing(planetRadius: number, pixelRatio: number): Jup
     uniforms: {
       ...sharedUniforms,
       uPx: { value: (currentViewportH * currentDpr) / (2 * fovTanHalf) },
-      uDustColor: { value: new THREE.Color(0xd7c1a5) },
-      uDustOpacity: { value: 0.45 },
+      uDustColor: { value: new THREE.Color(0xc2aa8e) },
+      uDustOpacity: { value: 0.24 },
     },
     vertexShader: COMMON_GLSL + DUST_VERT,
     fragmentShader: COMMON_GLSL + DUST_FRAG,
@@ -656,14 +656,14 @@ export function createJupiterRing(planetRadius: number, pixelRatio: number): Jup
       hazeMat.uniforms.uHazeOpacity.value = 0.07
     } else {
       rockMat.uniforms.uThemeDim.value = 1.0
-      dustMat.uniforms.uDustColor.value.setHex(0xd7c1a5)
-      dustMat.uniforms.uDustOpacity.value = 0.45
+      dustMat.uniforms.uDustColor.value.setHex(0xc2aa8e)
+      dustMat.uniforms.uDustOpacity.value = 0.24
       if (dustMat.blending !== THREE.AdditiveBlending) {
         dustMat.blending = THREE.AdditiveBlending
         dustMat.needsUpdate = true
       }
       hazeMat.uniforms.uHazeColor.value.setHex(0x9b8268)
-      hazeMat.uniforms.uHazeOpacity.value = 0.085
+      hazeMat.uniforms.uHazeOpacity.value = 0.075
     }
   }
 

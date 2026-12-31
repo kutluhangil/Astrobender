@@ -330,7 +330,13 @@ export function createIoVolcanism(ioRadius: number, pixelRatio = 1): IoVolcanism
 
 export interface IoPlasmaTorusRuntime {
   mesh: THREE.Mesh
-  update: (timeS: number, cameraDistance: number, theme: 'dark' | 'light', reducedMotion: boolean) => void
+  update: (
+    timeS: number,
+    cameraDistance: number,
+    theme: 'dark' | 'light',
+    reducedMotion: boolean,
+    enabled?: boolean,
+  ) => void
 }
 
 const TORUS_VERT = /* glsl */ `
@@ -351,9 +357,10 @@ void main() {
 `
 
 /**
- * Ionized sulfur/oxygen plasma torus carved along Io's orbit around Jupiter's
- * 9.6°-tilted magnetic equator. Subtle UV-violet/cyan glow visible up close in
- * the Jovian system and smoothly faded out at interplanetary scales.
+ * Volumetric ionized sulfur/oxygen plasma torus along Io's orbit around
+ * Jupiter's 9.6°-tilted magnetic equator. Fades cleanly to zero at silhouette
+ * edges (soft gaseous core, never a hard-edged glass tube) and stays hidden by
+ * default until the Magnetosphere & Plasma overlay is enabled.
  */
 const TORUS_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
@@ -367,13 +374,18 @@ void main() {
   #include <logdepthbuf_fragment>
   if (uOpacity < 0.002) discard;
   vec3 viewDir = normalize(cameraPosition - vPosW);
-  float limb = pow(1.0 - abs(dot(normalize(vNormalW), viewDir)), 1.75);
-  float core = 1.0 - limb * 0.55;
-  float ribbon = 0.72 + 0.28 * sin(vUv.x * 18.8495 - uTime * 0.22) * cos(vUv.y * 12.566 + uTime * 0.14);
-  float alpha = (0.28 * core + 0.72 * limb) * ribbon * uOpacity;
+  // Soft volumetric density: brightest through the plasma tube core, fading to 0 at edges.
+  float ndotv = abs(dot(normalize(vNormalW), viewDir));
+  float softCore = pow(ndotv, 2.6);
+  float innerGlow = pow(ndotv, 5.2) * 0.45;
+  float wave1 = 0.72 + 0.28 * sin(vUv.x * 18.8495 - uTime * 0.22 + sin(vUv.y * 6.2831) * 0.8);
+  float wave2 = 0.82 + 0.18 * cos(vUv.x * 37.699 + vUv.y * 12.566 - uTime * 0.31);
+  float alpha = (softCore + innerGlow) * wave1 * wave2 * uOpacity;
   if (alpha < 0.002) discard;
-  vec3 col = mix(vec3(0.42, 0.28, 0.92), vec3(0.32, 0.72, 1.0), 0.38 + 0.32 * sin(vUv.x * 6.2831));
-  gl_FragColor = vec4(col * 0.95, alpha);
+  vec3 uvViolet = vec3(0.46, 0.30, 0.96);
+  vec3 sulfurCyan = vec3(0.32, 0.74, 1.0);
+  vec3 col = mix(uvViolet, sulfurCyan, 0.35 + 0.35 * sin(vUv.x * 6.2831 + vUv.y * 3.1415));
+  gl_FragColor = vec4(col * (0.85 + 0.35 * innerGlow), alpha);
 }
 `
 
@@ -381,8 +393,8 @@ export function createIoPlasmaTorus(
   ioOrbitSceneRadius: number,
   jupiterRadius: number,
 ): IoPlasmaTorusRuntime {
-  const tubeRadius = Math.max(jupiterRadius * 0.45, ioOrbitSceneRadius * 0.095)
-  const geometry = new THREE.TorusGeometry(ioOrbitSceneRadius, tubeRadius, 20, 96)
+  const tubeRadius = Math.max(jupiterRadius * 0.55, ioOrbitSceneRadius * 0.115)
+  const geometry = new THREE.TorusGeometry(ioOrbitSceneRadius, tubeRadius, 24, 112)
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -392,20 +404,26 @@ export function createIoPlasmaTorus(
     fragmentShader: TORUS_FRAG,
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     blending: THREE.AdditiveBlending,
   })
   const mesh = new THREE.Mesh(geometry, material)
   mesh.name = 'jupiter-io-plasma-torus'
   // Tilted to Jupiter's magnetic dipole equator (~9.6° relative to spin equator).
   mesh.rotation.x = JUPITER_MAGNETIC_TILT_RAD
+  mesh.visible = false
   mesh.frustumCulled = false
 
   return {
     mesh,
-    update(timeS, cameraDistance, theme, reducedMotion) {
+    update(timeS, cameraDistance, theme, reducedMotion, enabled = false) {
+      if (!enabled) {
+        material.uniforms.uOpacity.value = 0
+        mesh.visible = false
+        return
+      }
       material.uniforms.uTime.value = reducedMotion ? 0 : timeS
-      // Fade gracefully so the torus enhances Jovian closeups without cluttering Solar System views.
+      // Fade gracefully so the UV plasma cloud only appears in the Jovian system.
       const nearFactor =
         1 -
         THREE.MathUtils.smoothstep(
@@ -414,7 +432,7 @@ export function createIoPlasmaTorus(
           ioOrbitSceneRadius * 9.5,
         )
       const themeScale = theme === 'light' ? 0.35 : 1.0
-      material.uniforms.uOpacity.value = nearFactor * 0.075 * themeScale
+      material.uniforms.uOpacity.value = nearFactor * 0.14 * themeScale
       mesh.visible = material.uniforms.uOpacity.value > 0.002
     },
   }

@@ -363,8 +363,8 @@ export default function LayerPanel({
           <div className="mt-1.5 rounded-md border border-sky-400/25 bg-sky-400/5 px-2 py-1.5 font-mono text-[8px] leading-relaxed text-sky-100/85">
             <p>
               {t(
-                '1:1 Dünya yarıçapı ölçeğinde: Şok cephesi (~13,5 R_E), Manyetopoz (~10,2 R_E, canlı Kp ile sıkışır), iç proton (1,2–2,5 R_E) ve dış elektron (3,4–6,2 R_E) Van Allen kuşakları.',
-                'At 1:1 Earth-radius scale: Bow Shock (~13.5 R_E), Magnetopause (~10.2 R_E, compressing live with Kp), inner proton (1.2–2.5 R_E) and outer electron (3.4–6.2 R_E) Van Allen belts.',
+                '1:1 Dünya yarıçapı ölçeğinde: Şok cephesi (~13,5 R_E), Manyetopoz (~10,2 R_E, canlı Kp ile sıkışır), iç/dış Van Allen kuşakları ve Jüpiter çevresinde Io Plazma Simidi (morötesi plazma katmanı).',
+                'At 1:1 Earth-radius scale: Bow Shock (~13.5 R_E), Magnetopause (~10.2 R_E, compressing live with Kp), inner/outer Van Allen belts, and Jupiter’s UV Io Plasma Torus.',
               )}
             </p>
             <a href={VAN_ALLEN_SOURCE_URL} target="_blank" rel="noreferrer" className="mt-1 inline-flex text-sky-200 hover:text-sky-100">

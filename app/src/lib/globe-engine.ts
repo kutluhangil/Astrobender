@@ -1024,6 +1024,7 @@ export class GlobeEngine {
   private auroraOverlay: THREE.Points
   private earthAuroraCurtains: EarthAuroraRuntime
   private magnetosphere: MagnetosphereRuntime
+  private magnetosphereEnabled = false
   private heliosphere: HeliosphereRuntime
   private interstellarLayer: InterstellarLayerRuntime
   private nearbyStarsSky: NearbyStarsSkyRuntime | null = null
@@ -3531,6 +3532,7 @@ export class GlobeEngine {
         this.camera.position.distanceTo(mesh.position),
         this.currentTheme,
         this.reducedMotion,
+        this.magnetosphereEnabled,
       )
     }
 
@@ -4566,6 +4568,7 @@ export class GlobeEngine {
   }
 
   setMagnetosphereVisible(vis: boolean) {
+    this.magnetosphereEnabled = vis
     this.magnetosphere.setVisible(vis)
   }
 

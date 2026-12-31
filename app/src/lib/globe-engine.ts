@@ -65,6 +65,14 @@ import {
   type HeliosphereRuntime,
 } from './heliosphere'
 import {
+  createInterstellarLayer,
+  type InterstellarLayerRuntime,
+} from './interstellar-visitors'
+import {
+  createNearbyStarsSkyLayer,
+  type NearbyStarsSkyRuntime,
+} from './exoplanet-systems'
+import {
   getLagrangePoints,
   getLagrangeScenePosition,
   sampleTrojanCloud,
@@ -1011,6 +1019,8 @@ export class GlobeEngine {
   private earthAuroraCurtains: EarthAuroraRuntime
   private magnetosphere: MagnetosphereRuntime
   private heliosphere: HeliosphereRuntime
+  private interstellarLayer: InterstellarLayerRuntime
+  private nearbyStarsSky: NearbyStarsSkyRuntime | null = null
   private solarCmeWave: SolarCmeWaveRuntime
   private liveKpIndex = 2.5
   private cmeImpactBoost = 0
@@ -1478,6 +1488,8 @@ export class GlobeEngine {
     this.skyGroup.add(this.deepFieldStars)
     this.messierSkyLayer = createMessierSkyLayer(undefined, this.renderer.getPixelRatio())
     this.skyGroup.add(this.messierSkyLayer.points)
+    this.nearbyStarsSky = createNearbyStarsSkyLayer(this.renderer.getPixelRatio())
+    this.skyGroup.add(this.nearbyStarsSky.points)
     this.surfaceSkyDome = createSurfaceSkyDome()
     this.skyGroup.add(this.surfaceSkyDome.mesh)
     this.scene.add(this.skyGroup)
@@ -1490,6 +1502,8 @@ export class GlobeEngine {
     this.cometGroup = this.makeComets()
     this.cometGroup.visible = false
     this.scene.add(this.cometGroup)
+    this.interstellarLayer = createInterstellarLayer()
+    this.scene.add(this.interstellarLayer.group)
     this.lagrangeGroup = this.makeLagrangePoints()
     this.lagrangeGroup.visible = false
     this.scene.add(this.lagrangeGroup)
@@ -2530,6 +2544,7 @@ export class GlobeEngine {
     if (this.starsMat) this.starsMat.uniforms.uPixelRatio.value = dpr
     if (this.deepFieldStarsMat) this.deepFieldStarsMat.uniforms.uPixelRatio.value = dpr
     this.messierSkyLayer?.setPixelRatio(dpr)
+    this.nearbyStarsSky?.setPixelRatio(dpr)
     for (const rt of this.planetRuntimes) rt.jupiterRing?.setPixelRatio(dpr, h)
     if (this.replacement) {
       for (const g of this.replacement) g.mat.uniforms.uPixelRatio.value = dpr
@@ -3160,6 +3175,7 @@ export class GlobeEngine {
       this.reducedMotion,
     )
     this.heliosphere.update(nowS, this.sun.position, this.reducedMotion)
+    this.interstellarLayer.update(simMs, this.sun.position, nowS, this.reducedMotion)
 
     // Mutual Earth–Moon angular-disc eclipse occluders + phase-dependent Earthshine.
     ;(this.earthMat.uniforms.uOccluders.value as THREE.Vector4[])[0].set(
@@ -4545,6 +4561,31 @@ export class GlobeEngine {
 
   setHeliosphereVisible(vis: boolean) {
     this.heliosphere.setVisible(vis)
+  }
+
+  setInterstellarVisible(vis: boolean) {
+    this.interstellarLayer.group.visible = vis
+  }
+
+  setNearbyStarsVisible(vis: boolean) {
+    if (this.nearbyStarsSky) this.nearbyStarsSky.points.visible = vis
+  }
+
+  /**
+   * Frames Earth together with the 1:1 GEO ring (6.62 R_E) and Apophis's
+   * April 13, 2029 close-approach hyperbolic flyby trajectory (~5.97 R_E).
+   */
+  focusApophis2029Flyby() {
+    if (this.surfaceView) this.exitSurfaceView(false)
+    if (this.cupolaView) this.exitCupolaView(false)
+    this.interstellarLayer.group.visible = true
+    this.focusTarget = 'earth'
+    this.flyToActive = false
+    this.hasLastFocusPos = true
+    this.lastFocusPos.set(0, 0, 0)
+    this.controls.target.set(0, 0, 0)
+    this.camera.position.set(-8.5, -10.5, 8.2)
+    this.controls.update()
   }
 
   /**

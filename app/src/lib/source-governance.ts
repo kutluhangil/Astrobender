@@ -73,6 +73,8 @@ export type SourceDatasetId =
   | 'surface-features'
   | 'magnetosphere'
   | 'heliosphere'
+  | 'interstellar-visitors'
+  | 'exoplanet-systems'
 
 export interface SourceDataset {
   id: SourceDatasetId
@@ -268,6 +270,24 @@ const DATASETS: SourceDataset[] = [
     verifiedAt: '2026-12-31',
     maxAgeDays: 3650,
     why: 'Voyager 1/2 termination shock (~90 AU) and heliopause (~122 AU) crossing distances are settled mission measurements.',
+  },
+  {
+    id: 'interstellar-visitors',
+    labelTr: 'Yıldızlararası ziyaretçiler ve 99942 Apophis',
+    labelEn: 'Interstellar visitors & 99942 Apophis',
+    sourceUrl: 'https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=99942',
+    verifiedAt: '2026-12-31',
+    maxAgeDays: 365,
+    why: 'JPL SBDB hyperbolic solutions for 1I, 2I, 3I/ATLAS and Horizons 2029 flyby vectors for 99942 Apophis are reviewed annually.',
+  },
+  {
+    id: 'exoplanet-systems',
+    labelTr: 'Yakın yıldızlar ve ötegezegen sistemleri',
+    labelEn: 'Nearby stars & exoplanet systems',
+    sourceUrl: 'https://exoplanetarchive.ipac.caltech.edu/',
+    verifiedAt: '2026-12-31',
+    maxAgeDays: 365,
+    why: 'NASA Exoplanet Archive and Agol et al. (2021) TRAPPIST-1 orbital parameters are reviewed yearly for newly validated planets.',
   },
 ]
 

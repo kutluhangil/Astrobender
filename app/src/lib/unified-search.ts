@@ -15,6 +15,15 @@ import {
   surfaceFeatureKindLabel,
   type SurfaceFeature,
 } from './surface-features.ts'
+import {
+  APOPHIS_2029,
+  INTERSTELLAR_VISITORS,
+  type InterstellarVisitor,
+} from './interstellar-visitors.ts'
+import {
+  NEARBY_EXOPLANET_SYSTEMS,
+  type NearbyExoplanetSystem,
+} from './exoplanet-systems.ts'
 import type { SatInfo } from './satellites.ts'
 import type { UiLanguage } from './ui-language.ts'
 import type { CelestialBodyId } from './planets.ts'
@@ -32,6 +41,8 @@ export type UnifiedSearchResult =
   | { kind: 'sky-event'; id: string; title: string; subtitle: string; event: SkyEvent }
   | { kind: 'messier'; id: string; title: string; subtitle: string; object: MessierObject }
   | { kind: 'surface-feature'; id: string; title: string; subtitle: string; feature: SurfaceFeature }
+  | { kind: 'interstellar'; id: string; title: string; subtitle: string; visitor?: InterstellarVisitor; isApophis?: boolean }
+  | { kind: 'exoplanet-system'; id: string; title: string; subtitle: string; system: NearbyExoplanetSystem }
 
 export interface UnifiedSearchSources {
   satellites: SatInfo[]
@@ -58,6 +69,8 @@ const KIND_LABELS: Record<UnifiedSearchResult['kind'], [string, string]> = {
   'sky-event': ['Gökyüzü olayı', 'Skywatch event'],
   messier: ['Messier DSO', 'Messier DSO'],
   'surface-feature': ['IAU Yüzey Şekli', 'IAU Surface Feature'],
+  interstellar: ['Yıldızlararası / Yakın Geçiş', 'Interstellar / Flyby'],
+  'exoplanet-system': ['Ötegezegen Sistemi', 'Exoplanet System'],
 }
 
 function normalize(value: string): string {
@@ -246,6 +259,59 @@ export function searchObservatory(
       },
       [feature.name, feature.nameTr, feature.bodyId],
       0.2,
+    )
+  }
+
+  add(
+    {
+      kind: 'interstellar',
+      id: 'interstellar-apophis',
+      title: APOPHIS_2029.designation,
+      subtitle: withKindLabel(
+        language,
+        'interstellar',
+        language === 'tr' ? '13 Nisan 2029 · 38.012 km (GEO içi)' : '13 Apr 2029 · 38,012 km (inside GEO)',
+      ),
+      isApophis: true,
+    },
+    ['Apophis', '99942', '2004 MN4', 'Apophis 2029'],
+    0.15,
+  )
+
+  for (const visitor of INTERSTELLAR_VISITORS) {
+    add(
+      {
+        kind: 'interstellar',
+        id: `interstellar-${visitor.id}`,
+        title: visitor.designation,
+        subtitle: withKindLabel(
+          language,
+          'interstellar',
+          `e=${visitor.eccentricity.toFixed(2)} · q=${visitor.perihelionAu.toFixed(2)} AU`,
+        ),
+        visitor,
+      },
+      [visitor.id, visitor.name, visitor.designation, visitor.perihelionDate],
+      0.2,
+    )
+  }
+
+  for (const system of NEARBY_EXOPLANET_SYSTEMS) {
+    const label = language === 'tr' ? system.nameTr : system.name
+    add(
+      {
+        kind: 'exoplanet-system',
+        id: `exoplanet-${system.id}`,
+        title: label,
+        subtitle: withKindLabel(
+          language,
+          'exoplanet-system',
+          `${system.distanceLy.toFixed(1)} ly · ${system.spectralType}`,
+        ),
+        system,
+      },
+      [system.id, system.name, system.nameTr, ...system.planets.map((p) => p.name)],
+      0.25,
     )
   }
 

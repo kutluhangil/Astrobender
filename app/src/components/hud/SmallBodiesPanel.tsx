@@ -10,6 +10,11 @@ import {
   type CloseApproachHighlight,
 } from '@/lib/jpl-small-bodies'
 import { COMETS, COMET_DRIFT_REFERENCE_DATE } from '@/lib/comets'
+import {
+  APOPHIS_2029,
+  INTERSTELLAR_VISITORS,
+  type InterstellarVisitor,
+} from '@/lib/interstellar-visitors'
 import type { CelestialBodyId } from '@/lib/planets'
 import {
   PROBE_EPHEMERIS_META,
@@ -31,6 +36,8 @@ interface SmallBodiesPanelProps {
   cadOverlayVisible?: boolean
   onToggleCadOverlay?: () => void
   onSelectProbe?: (probe: DeepSpaceProbe) => void
+  onJumpApophis2029?: () => void
+  onFocusInterstellarVisitor?: (visitor: InterstellarVisitor) => void
   language?: UiLanguage
 }
 
@@ -64,6 +71,8 @@ export default function SmallBodiesPanel({
   cadOverlayVisible = false,
   onToggleCadOverlay,
   onSelectProbe,
+  onJumpApophis2029,
+  onFocusInterstellarVisitor,
   language = 'tr',
 }: SmallBodiesPanelProps) {
   const [tab, setTab] = useState<PanelTab>('approaches')
@@ -136,6 +145,28 @@ export default function SmallBodiesPanel({
       <div className="max-h-[44vh] overflow-y-auto p-3 scrollbar-thin scrollbar-thumb-white/10">
         {tab === 'approaches' && (
           <div className="space-y-1.5">
+            {onJumpApophis2029 && (
+              <div className="rounded-lg border border-rose-400/35 bg-rose-500/10 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-bold text-rose-200">
+                    ☄️ {APOPHIS_2029.designation}
+                  </span>
+                  <span className="rounded border border-rose-400/40 px-1.5 py-0.5 font-mono text-[7.5px] text-rose-100">
+                    13 APR 2029
+                  </span>
+                </div>
+                <p className="mt-1 text-[9px] leading-relaxed text-slate-300">
+                  {language === 'tr' ? APOPHIS_2029.summaryTr : APOPHIS_2029.summaryEn}
+                </p>
+                <button
+                  type="button"
+                  onClick={onJumpApophis2029}
+                  className="mt-2 w-full rounded-md border border-rose-400/55 bg-rose-500/20 px-2.5 py-1.5 font-mono text-[8.5px] font-semibold text-rose-100 hover:bg-rose-500/30 transition-colors"
+                >
+                  ☄️ {t('2029 Yakın Geçişini Başlat (38.012 km · GEO İçi)', 'Launch 2029 Flyby (38,012 km · Inside GEO)')}
+                </button>
+              </div>
+            )}
             {onToggleCadOverlay && upcoming.length > 0 && (
               <button
                 type="button"
@@ -313,6 +344,57 @@ export default function SmallBodiesPanel({
                 </a>
               </div>
             ))}
+
+            <div className="pt-2">
+              <div className="mb-1.5 font-mono text-[8.5px] uppercase tracking-[0.2em] text-violet-300/85">
+                {t('Yıldızlararası Ziyaretçiler (Hiperbolik)', 'Interstellar Visitors (Hyperbolic)')}
+              </div>
+              <div className="space-y-1.5">
+                {INTERSTELLAR_VISITORS.map((visitor) => (
+                  <div
+                    key={visitor.id}
+                    className="rounded-lg border border-violet-400/25 bg-violet-500/[0.06] p-2.5"
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-mono text-[10px] font-semibold text-violet-100">
+                        {visitor.designation}
+                      </span>
+                      <span className="font-mono text-[8px] text-violet-300">
+                        e = {visitor.eccentricity.toFixed(2)}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[9px] leading-relaxed text-slate-300">
+                      {language === 'tr' ? visitor.summaryTr : visitor.summaryEn}
+                    </p>
+                    <div className="mt-1.5 grid grid-cols-2 gap-1 font-mono text-[8px] text-slate-400">
+                      <span>{t('Günberi', 'Perihelion')}: {visitor.perihelionAu.toFixed(3)} AU</span>
+                      <span>v∞: {visitor.vInfinityKmS.toFixed(1)} km/s</span>
+                      <span>{t('Günberi tarihi', 'Perihelion date')}: {visitor.perihelionDate}</span>
+                      <span>{t('Eğiklik', 'Inclination')}: {visitor.inclinationDeg.toFixed(1)}°</span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                      {onFocusInterstellarVisitor && (
+                        <button
+                          type="button"
+                          onClick={() => onFocusInterstellarVisitor(visitor)}
+                          className="font-mono text-[8px] uppercase tracking-[0.14em] text-violet-200 hover:text-white"
+                        >
+                          {t("Günberisinde 3B'de göster →", 'View perihelion in 3D →')}
+                        </button>
+                      )}
+                      <a
+                        href={visitor.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono text-[8px] uppercase tracking-[0.14em] text-sky-300/85 hover:text-sky-200"
+                      >
+                        JPL SBDB ↗
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 

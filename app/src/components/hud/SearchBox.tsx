@@ -30,6 +30,8 @@ const RESULT_ICONS: Record<UnifiedSearchResult['kind'], string> = {
   'sky-event': '🌠',
   messier: '🌌',
   'surface-feature': '🏷',
+  interstellar: '🌠',
+  'exoplanet-system': '🪐',
 }
 
 export default function SearchBox({

@@ -29,6 +29,11 @@ import {
   surfaceFeatureKindLabel,
   type SurfaceFeature,
 } from '@/lib/surface-features'
+import {
+  APOPHIS_2029,
+  type InterstellarVisitor,
+} from '@/lib/interstellar-visitors'
+import type { NearbyExoplanetSystem } from '@/lib/exoplanet-systems'
 import { useSimClock } from '@/hooks/useSimClock'
 import { useTleData } from '@/hooks/useTleData'
 import { usePropagator } from '@/hooks/usePropagator'
@@ -96,6 +101,7 @@ const MeteorFlowOverlay = lazy(() => import('@/components/hud/MeteorFlowOverlay'
 const TransferCalculatorPanel = lazy(() => import('@/components/hud/TransferCalculatorPanel'))
 const ProbeInfoCard = lazy(() => import('@/components/hud/ProbeInfoCard'))
 const AboutAstrobenderModal = lazy(() => import('@/components/hud/AboutAstrobenderModal'))
+const ExoplanetExplorerModal = lazy(() => import('@/components/hud/ExoplanetExplorerModal'))
 const FallbackTable = lazy(() => import('@/components/FallbackTable'))
 
 const EARTH_R = 6371
@@ -185,6 +191,10 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   const [surfaceFeaturesVisible, setSurfaceFeaturesVisible] = useState(false)
   const [magnetosphereVisible, setMagnetosphereVisible] = useState(false)
   const [heliosphereVisible, setHeliosphereVisible] = useState(false)
+  const [interstellarVisible, setInterstellarVisible] = useState(false)
+  const [exoplanetModalOpen, setExoplanetModalOpen] = useState(false)
+  const [exoplanetInitialId, setExoplanetInitialId] = useState<string>('trappist-1')
+  const [nearbyStarsVisible, setNearbyStarsVisible] = useState(false)
   const [cometsVisible, setCometsVisible] = useState(() => initialDeepLink.layers.includes('comets'))
   const [lagrangeVisible, setLagrangeVisible] = useState(() => initialDeepLink.layers.includes('lagrange'))
   const [missionTimelineOpen, setMissionTimelineOpen] = useState(() => initialDeepLink.layers.includes('timeline'))
@@ -718,6 +728,22 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     })
   }, [probesVisible])
 
+  const handleToggleInterstellar = useCallback(() => {
+    setInterstellarVisible((v) => {
+      const next = !v
+      engineRef.current?.setInterstellarVisible(next)
+      return next
+    })
+  }, [])
+
+  const handleOpenExoplanets = useCallback((systemId = 'trappist-1') => {
+    setExoplanetInitialId(systemId)
+    setExoplanetModalOpen(true)
+    setNearbyStarsVisible(true)
+    engineRef.current?.setNearbyStarsVisible(true)
+    setLayersOpen(false)
+  }, [])
+
   const handleToggleAsteroids = useCallback(() => {
     setAsteroidsVisible((v) => {
       const next = !v
@@ -1016,6 +1042,65 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     [handleSelectBody, selectSat, uiLanguage],
   )
 
+  const handleJumpApophis2029 = useCallback(() => {
+    selectSat(null)
+    setSelectedProbe(null)
+    setSelectedMessier(null)
+    setInterstellarVisible(true)
+    clock.setTime(APOPHIS_2029.closeApproachPeakMs)
+    clock.setSpeed(60)
+    setFocusBody('earth')
+    engineRef.current?.setInterstellarVisible(true)
+    engineRef.current?.focusApophis2029Flyby()
+    setSmallBodiesOpen(false)
+    setLayersOpen(false)
+    setSearchNotice(
+      uiLanguage === 'tr'
+        ? '99942 Apophis — 13 Nisan 2029 21:46 UTC yakın geçişi (~38.012 km · 1:1 GEO halkasının içi).'
+        : '99942 Apophis — 13 April 2029 21:46 UTC close approach (~38,012 km · inside the 1:1 GEO ring).',
+    )
+  }, [clock, selectSat, uiLanguage])
+
+  const handleFocusInterstellarVisitor = useCallback(
+    (visitor: InterstellarVisitor) => {
+      selectSat(null)
+      setSelectedProbe(null)
+      setSelectedMessier(null)
+      setInterstellarVisible(true)
+      const tpMs = Math.round((visitor.tpJd - 2_440_587.5) * 86_400_000)
+      clock.setTime(tpMs)
+      clock.setSpeed(3600)
+      handleSelectBody('sun')
+      engineRef.current?.setInterstellarVisible(true)
+      setSmallBodiesOpen(false)
+      setLayersOpen(false)
+      setSearchNotice(
+        uiLanguage === 'tr'
+          ? `${visitor.designation} günberi (${visitor.perihelionDate}, q=${visitor.perihelionAu.toFixed(2)} AU, e=${visitor.eccentricity.toFixed(2)}) sahneye alındı.`
+          : `${visitor.designation} perihelion (${visitor.perihelionDate}, q=${visitor.perihelionAu.toFixed(2)} au, e=${visitor.eccentricity.toFixed(2)}) loaded.`,
+      )
+    },
+    [clock, handleSelectBody, selectSat, uiLanguage],
+  )
+
+  const handleAimExoplanetSky = useCallback(
+    (system: NearbyExoplanetSystem) => {
+      selectSat(null)
+      setSelectedProbe(null)
+      setExoplanetModalOpen(false)
+      setNearbyStarsVisible(true)
+      engineRef.current?.setNearbyStarsVisible(true)
+      engineRef.current?.lookAtEquatorialDirection(system.raDeg, system.decDeg)
+      const label = uiLanguage === 'tr' ? system.nameTr : system.name
+      setSearchNotice(
+        uiLanguage === 'tr'
+          ? `3B gökküre kamerası ${label} yönüne çevrildi (${system.distanceLy.toFixed(2)} ışık yılı, ${system.constellation}).`
+          : `3D sky camera aimed toward ${label} (${system.distanceLy.toFixed(2)} ly, ${system.constellation}).`,
+      )
+    },
+    [selectSat, uiLanguage],
+  )
+
   const handleSearchResult = useCallback((result: UnifiedSearchResult) => {
     setSearchNotice(null)
     switch (result.kind) {
@@ -1079,8 +1164,29 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
       case 'surface-feature':
         setSurfaceFeaturesVisible(true)
         handleSelectSurfaceFeature(result.feature)
+        return
+      case 'interstellar':
+        if (result.isApophis) {
+          handleJumpApophis2029()
+        } else if (result.visitor) {
+          handleFocusInterstellarVisitor(result.visitor)
+        }
+        return
+      case 'exoplanet-system':
+        handleOpenExoplanets(result.system.id)
+        return
     }
-  }, [handleSelectBody, handleSelectEarthEvent, handleSelectSkywatchEvent, handleSelectSurfaceFeature, selectSat, uiLanguage])
+  }, [
+    handleFocusInterstellarVisitor,
+    handleJumpApophis2029,
+    handleOpenExoplanets,
+    handleSelectBody,
+    handleSelectEarthEvent,
+    handleSelectSkywatchEvent,
+    handleSelectSurfaceFeature,
+    selectSat,
+    uiLanguage,
+  ])
 
   // Apply deep-linked simulation clock time and speed once on boot.
   useEffect(() => {
@@ -1547,6 +1653,10 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     magnetosphereVisible,
     onToggleHeliosphere: handleToggleHeliosphere,
     heliosphereVisible,
+    onToggleInterstellar: handleToggleInterstellar,
+    interstellarVisible,
+    onOpenExoplanets: () => handleOpenExoplanets('trappist-1'),
+    exoplanetsVisible: exoplanetModalOpen || nearbyStarsVisible,
     onToggleAsteroids: handleToggleAsteroids,
     asteroidsVisible,
     onToggleEarthObservatory: handleToggleEarthObservatory,
@@ -1962,6 +2072,8 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
                 })
               }}
               onSelectProbe={handleSelectProbeFromPanel}
+              onJumpApophis2029={handleJumpApophis2029}
+              onFocusInterstellarVisitor={handleFocusInterstellarVisitor}
             />
           </LazyPanelBoundary>
         </div>
@@ -2264,6 +2376,17 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
           <AboutAstrobenderModal
             language={uiLanguage}
             onClose={() => setShowAboutModal(false)}
+          />
+        </LazyPanelBoundary>
+      )}
+
+      {exoplanetModalOpen && (
+        <LazyPanelBoundary language={uiLanguage} label={t('Ötegezegenler', 'Exoplanets')} onClose={() => setExoplanetModalOpen(false)}>
+          <ExoplanetExplorerModal
+            initialSystemId={exoplanetInitialId}
+            language={uiLanguage}
+            onAimSky={handleAimExoplanetSky}
+            onClose={() => setExoplanetModalOpen(false)}
           />
         </LazyPanelBoundary>
       )}

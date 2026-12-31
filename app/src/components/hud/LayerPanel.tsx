@@ -39,6 +39,10 @@ interface LayerPanelProps {
   magnetosphereVisible?: boolean
   onToggleHeliosphere?: () => void
   heliosphereVisible?: boolean
+  onToggleInterstellar?: () => void
+  interstellarVisible?: boolean
+  onOpenExoplanets?: () => void
+  exoplanetsVisible?: boolean
   onToggleAsteroids?: () => void
   asteroidsVisible?: boolean
   onToggleComets?: () => void
@@ -85,6 +89,10 @@ export default function LayerPanel({
   magnetosphereVisible = false,
   onToggleHeliosphere,
   heliosphereVisible = false,
+  onToggleInterstellar,
+  interstellarVisible = false,
+  onOpenExoplanets,
+  exoplanetsVisible = false,
   onToggleAsteroids,
   asteroidsVisible = false,
   onToggleComets,
@@ -229,6 +237,22 @@ export default function LayerPanel({
             }`}
           >
             🫧 {t('Heliosfer & Oort', 'Heliosphere & Oort')}
+          </button>
+          <button
+            onClick={onToggleInterstellar}
+            className={`py-1 rounded border transition-all ${
+              interstellarVisible ? 'border-rose-400/55 bg-rose-400/20 text-rose-100 font-semibold shadow-[0_0_8px_rgba(251,113,133,0.28)]' : 'border-white/5 bg-white/5 text-white/60'
+            }`}
+          >
+            ☄️ {t('Apophis & 1I/2I/3I', 'Apophis & 1I/2I/3I')}
+          </button>
+          <button
+            onClick={onOpenExoplanets}
+            className={`py-1 rounded border transition-all ${
+              exoplanetsVisible ? 'border-emerald-400/55 bg-emerald-400/20 text-emerald-100 font-semibold shadow-[0_0_8px_rgba(52,211,153,0.28)]' : 'border-white/5 bg-white/5 text-white/60'
+            }`}
+          >
+            🪐 {t('Ötegezegenler', 'Exoplanets')}
           </button>
           <button
             onClick={onToggleAsteroids}

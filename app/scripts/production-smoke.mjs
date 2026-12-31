@@ -58,9 +58,12 @@ const gpLive = await fetch(gpLiveUrl, {
 })
 if (gpLive.ok && (gpLive.headers.get('content-type') ?? '').includes('text/csv')) {
   gpCount = verifyGpCsv(gpLiveUrl, await gpLive.text())
-} else if (!strictCelestrak && celestrakDown && (gpLive.status === 502 || gpLive.status === 504)) {
+} else if (!strictCelestrak && (gpLive.status === 502 || gpLive.status === 504)) {
+  const reason = celestrakDown
+    ? 'upstream degraded'
+    : 'upstream rate-limited or unchanged since last download'
   console.warn(
-    `Live CelesTrak proxy degraded (HTTP ${gpLive.status}); verifying bundled GP snapshot fallback instead.`,
+    `Live CelesTrak proxy unavailable (${reason}, HTTP ${gpLive.status}); verifying bundled GP snapshot fallback instead.`,
   )
   const fallback = await request('/data/gp-active.csv', 'text/csv')
   gpCount = verifyGpCsv(`${baseUrl}/data/gp-active.csv`, await fallback.text())

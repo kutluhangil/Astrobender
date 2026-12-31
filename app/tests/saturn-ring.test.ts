@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import * as THREE from 'three'
 import {
   SATURN_CASSINI_INNER,
   SATURN_CASSINI_OUTER,
@@ -8,7 +9,9 @@ import {
   SATURN_RING_INNER,
   SATURN_RING_OUTER,
   buildSaturnIceSamples,
+  createShadowedBandRing,
 } from '../src/lib/saturn-ring.ts'
+import { PLANETS } from '../src/lib/planets.ts'
 
 const SATURN_RADIUS = 9.14
 
@@ -32,6 +35,18 @@ test('saturn ice ring chunks are deterministic, stay within ring bounds, and cle
     for (const ch of ice.color) {
       assert.ok(ch >= 0 && ch <= 1)
     }
+  }
+})
+
+test('uranus and neptune band rings merge into one analytic draw call per planet', () => {
+  for (const id of ['uranus', 'neptune'] as const) {
+    const planet = PLANETS.find((p) => p.id === id)
+    assert.ok(planet?.ring?.bands?.length)
+    const runtime = createShadowedBandRing(planet.radius, planet.ring)
+    assert.equal(runtime.group.children.length, 1, `${id} bands must merge into 1 draw call`)
+    const mesh = runtime.group.children[0] as THREE.Mesh
+    const mat = mesh.material as THREE.ShaderMaterial
+    assert.equal(mat.uniforms.uBandCount.value, planet.ring.bands.length)
   }
 })
 

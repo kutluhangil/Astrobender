@@ -150,7 +150,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   const [focusBody, setFocusBody] = useState<CelestialBodyId>(() => initialDeepLink.body ?? 'earth')
   const [bodySelectionRevision, setBodySelectionRevision] = useState(0)
   const [selectedPin, setSelectedPin] = useState<{ lat: number; lon: number; text: string; landingSite?: LandingSite | null } | null>(null)
-  const [fps, setFps] = useState(0)
+  const fpsRef = useRef<HTMLDivElement | null>(null)
 
   // Panel visibility states
   const [layersOpen, setLayersOpen] = useState(false)
@@ -245,10 +245,13 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     const id = setInterval(() => {
       const engine = engineRef.current
       if (!engine) return
-      setSatelliteThinning(engine.getSatelliteThinning())
-      setResidentTextureBytes(engine.getResidentTextureBytes())
-      setEffectiveDpr(engine.getEffectiveDpr())
-    }, 1000)
+      const nextThinning = Math.round(engine.getSatelliteThinning() * 100) / 100
+      const nextBytes = Math.round(engine.getResidentTextureBytes() / (1024 * 1024)) * 1024 * 1024
+      const nextDpr = Math.round(engine.getEffectiveDpr() * 100) / 100
+      setSatelliteThinning((prev) => (prev === nextThinning ? prev : nextThinning))
+      setResidentTextureBytes((prev) => (prev === nextBytes ? prev : nextBytes))
+      setEffectiveDpr((prev) => (prev === nextDpr ? prev : nextDpr))
+    }, 2000)
     return () => clearInterval(id)
   }, [])
 
@@ -1002,7 +1005,9 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
       onHover: (idx, x, y) => setHover(idx !== null ? { index: idx, x, y } : null),
       onContextLost: () => setCtxLost(true),
       onContextRestored: () => setCtxLost(false),
-      onFps: (v) => setFps(v),
+      onFps: (v) => {
+        if (fpsRef.current) fpsRef.current.textContent = `${v} fps`
+      },
       onPinSelected: (pin) => setSelectedPin(pin),
       onSelectBody: (body) => {
         setSelectedProbe(null)
@@ -1842,8 +1847,11 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
       <div className="pointer-events-none absolute bottom-1.5 left-7 z-10 hidden font-mono text-[10px] tracking-wider text-slate-600 md:block">
         GP/OMM CelesTrak · SGP4 satellite.js · Imagery NASA · USGS Astrogeology · JPL
       </div>
-      <div className="pointer-events-none absolute bottom-1.5 right-7 z-10 hidden font-mono text-[10px] tabular-nums tracking-wider text-slate-600 md:block">
-        {fps} fps
+      <div
+        ref={fpsRef}
+        className="pointer-events-none absolute bottom-1.5 right-7 z-10 hidden font-mono text-[10px] tabular-nums tracking-wider text-slate-600 md:block"
+      >
+        0 fps
       </div>
 
       {/* ============ SATELLITE DETAIL PANEL ============ */}

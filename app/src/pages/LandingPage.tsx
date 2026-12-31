@@ -6,6 +6,7 @@ interface LandingPageProps {
   language: UiLanguage
   onToggleLanguage: () => void
   onEnter: () => void
+  onPrefetch?: () => void
 }
 
 const LANDING_PLANET_PARAMS: Partial<BeltPlanetParams> = {
@@ -24,6 +25,7 @@ export default function LandingPage({
   language,
   onToggleLanguage,
   onEnter,
+  onPrefetch,
 }: LandingPageProps) {
   const [entering, setEntering] = useState(false)
   const timerRef = useRef<number | null>(null)
@@ -41,6 +43,20 @@ export default function LandingPage({
       onEnter()
     }, EXIT_DURATION_MS)
   }, [entering, onEnter])
+
+  useEffect(() => {
+    if (!onPrefetch) return
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(() => onPrefetch(), { timeout: 2200 })
+      return () => win.cancelIdleCallback?.(idleId)
+    }
+    const timeoutId = window.setTimeout(() => onPrefetch(), 1400)
+    return () => window.clearTimeout(timeoutId)
+  }, [onPrefetch])
 
   useEffect(() => {
     return () => {
@@ -140,6 +156,8 @@ export default function LandingPage({
             <button
               type="button"
               onClick={handleEnter}
+              onPointerEnter={onPrefetch}
+              onFocus={onPrefetch}
               disabled={entering}
               className="group inline-flex items-center gap-3 rounded-full border border-[#f2f0ea]/45 bg-[#f2f0ea]/[0.08] px-6 py-3 font-mono text-xs font-medium uppercase tracking-[0.22em] text-[#f2f0ea] backdrop-blur-md transition-all duration-300 hover:border-[#f2f0ea] hover:bg-[#f2f0ea] hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f2f0ea] disabled:opacity-60"
             >

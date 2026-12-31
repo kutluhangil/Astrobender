@@ -325,12 +325,16 @@ void main() {
 }
 `
 
+const MAX_RING_BANDS = 16
+
 const BAND_VERT = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
+varying vec3 vLocalPos;
 varying vec3 vWorld;
 
 void main() {
+  vLocalPos = position;
   vec4 world = modelMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
   gl_Position = projectionMatrix * viewMatrix * world;
@@ -342,14 +346,27 @@ const BAND_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 ${SHADOW_GLSL}
 uniform vec3 uColor;
-uniform float uOpacity;
+uniform vec4 uBands[${MAX_RING_BANDS}];
+uniform int uBandCount;
+varying vec3 vLocalPos;
 varying vec3 vWorld;
 
 void main() {
   #include <logdepthbuf_fragment>
+  float r = length(vLocalPos.xy);
+  float aa = max(fwidth(r), 0.0025);
+  float alpha = 0.0;
+  for (int i = 0; i < ${MAX_RING_BANDS}; i++) {
+    if (i >= uBandCount) break;
+    vec4 b = uBands[i];
+    float innerEdge = smoothstep(b.x - aa, b.x + aa, r);
+    float outerEdge = 1.0 - smoothstep(b.y - aa, b.y + aa, r);
+    alpha = max(alpha, innerEdge * outerEdge * b.z);
+  }
+  if (alpha < 0.003) discard;
   float sun = 0.06 + 0.94 * planetEclipseShadow(vWorld);
   vec3 col = min(uColor * sun, vec3(0.92));
-  gl_FragColor = vec4(col, uOpacity);
+  gl_FragColor = vec4(col, alpha);
 }
 `
 
@@ -471,24 +488,39 @@ export function createShadowedBandRing(
   const sharedRadius = { value: planetRadius }
   const ringColor = new THREE.Color(ringDef.color)
 
-  for (const band of ringDef.bands ?? []) {
-    const centre = (band.innerRadius + band.outerRadius) / 2
-    const halfWidth = Math.max(
-      (band.outerRadius - band.innerRadius) / 2,
-      RING_BAND_MIN_WIDTH_RATIO / 2,
+  const bands = (ringDef.bands ?? []).slice(0, MAX_RING_BANDS)
+  if (bands.length > 0) {
+    const bandUniforms = Array.from({ length: MAX_RING_BANDS }, () => new THREE.Vector4())
+    let minInnerR = Infinity
+    let maxOuterR = 0
+
+    bands.forEach((band, index) => {
+      const centre = (band.innerRadius + band.outerRadius) / 2
+      const halfWidth = Math.max(
+        (band.outerRadius - band.innerRadius) / 2,
+        RING_BAND_MIN_WIDTH_RATIO / 2,
+      )
+      const innerR = planetRadius * (centre - halfWidth)
+      const outerR = planetRadius * (centre + halfWidth)
+      minInnerR = Math.min(minInnerR, innerR)
+      maxOuterR = Math.max(maxOuterR, outerR)
+      bandUniforms[index].set(innerR, outerR, band.opacity, 0)
+    })
+
+    // Single analytic disc renders all ring bands (13 for Uranus, 5 for Neptune) in one draw call.
+    const mergedGeo = new THREE.RingGeometry(
+      Math.max(planetRadius * 1.02, minInnerR - planetRadius * 0.02),
+      maxOuterR + planetRadius * 0.02,
+      160,
     )
-    const bandGeo = new THREE.RingGeometry(
-      planetRadius * (centre - halfWidth),
-      planetRadius * (centre + halfWidth),
-      128,
-    )
-    const bandMat = new THREE.ShaderMaterial({
+    const mergedMat = new THREE.ShaderMaterial({
       uniforms: {
         uSunDir: sharedSun,
         uPlanetCenter: sharedCenter,
         uPlanetRadius: sharedRadius,
         uColor: { value: ringColor },
-        uOpacity: { value: band.opacity },
+        uBands: { value: bandUniforms },
+        uBandCount: { value: bands.length },
       },
       vertexShader: BAND_VERT,
       fragmentShader: BAND_FRAG,
@@ -496,9 +528,9 @@ export function createShadowedBandRing(
       depthWrite: false,
       side: THREE.DoubleSide,
     })
-    const bandMesh = new THREE.Mesh(bandGeo, bandMat)
-    bandMesh.name = band.name
-    group.add(bandMesh)
+    const mergedMesh = new THREE.Mesh(mergedGeo, mergedMat)
+    mergedMesh.name = 'merged-band-ring-disc'
+    group.add(mergedMesh)
   }
 
   const update = (sunDir: THREE.Vector3, planetCenter: THREE.Vector3, planetSpinZ: number) => {

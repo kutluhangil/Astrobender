@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
-import Home from './pages/Home'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import LandingPage from './pages/LandingPage'
 import { parseDeepLink } from './lib/deep-link'
 import { buildObservatoryUrl, shouldSkipLanding } from './lib/landing-route'
 import type { UiLanguage } from './lib/ui-language'
+
+const loadHome = () => import('./pages/Home')
+const Home = lazy(loadHome)
 
 export default function App() {
   const [view, setView] = useState<'landing' | 'observatory'>(() =>
@@ -39,7 +41,12 @@ export default function App() {
     setLanguage((prev) => (prev === 'tr' ? 'en' : 'tr'))
   }, [])
 
+  const handlePrefetchObservatory = useCallback(() => {
+    void loadHome()
+  }, [])
+
   const handleEnterObservatory = useCallback(() => {
+    void loadHome()
     const nextUrl = buildObservatoryUrl(window.location.href, language)
     window.history.pushState(null, '', nextUrl)
     setView('observatory')
@@ -51,9 +58,14 @@ export default function App() {
         language={language}
         onToggleLanguage={handleToggleLanguage}
         onEnter={handleEnterObservatory}
+        onPrefetch={handlePrefetchObservatory}
       />
     )
   }
 
-  return <Home initialLanguage={language} />
+  return (
+    <Suspense fallback={<div className="h-[100svh] w-full bg-black" aria-busy="true" />}>
+      <Home initialLanguage={language} />
+    </Suspense>
+  )
 }

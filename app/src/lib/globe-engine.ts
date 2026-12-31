@@ -947,7 +947,6 @@ export class GlobeEngine {
   private lastTrojanUpdateReal = 0
   private constellationGroup: THREE.Group | null = null
   private asteroidSwarm: AsteroidSwarm | null = null
-  private lastAsteroidUpdateReal = 0
   /** Preallocated — mutated via .copy() every frame, never reassigned. Validity tracked by hasLastFocusPos. */
   private lastFocusPos = new THREE.Vector3()
   private hasLastFocusPos = false
@@ -1527,6 +1526,9 @@ export class GlobeEngine {
     this.resizeObserver = new ResizeObserver(() => this.applySize())
     this.resizeObserver.observe(container)
     document.addEventListener('visibilitychange', this.onVisibility)
+    if (typeof this.renderer.compileAsync === 'function') {
+      void this.renderer.compileAsync(this.scene, this.camera).catch(() => {})
+    }
 
     this.loop()
   }
@@ -2904,15 +2906,8 @@ export class GlobeEngine {
     }
 
     if (this.asteroidSwarm && (this.asteroidSwarm.mainBelt.visible || this.asteroidSwarm.kuiperBelt.visible)) {
-      // Throttled to ~8Hz real time (not sim time, so it stays responsive at any time-warp
-      // multiplier): belt orbital motion is on the order of 1e-9 rad/rendered-frame at 1x,
-      // still sub-pixel per update even at 240x warp, so rebuilding all 3,600 instance
-      // matrices every rendered frame was pure waste.
-      const nowReal = performance.now()
-      if (nowReal - this.lastAsteroidUpdateReal >= 125) {
-        this.lastAsteroidUpdateReal = nowReal
-        this.asteroidSwarm.update(simS)
-      }
+      // Pure GPU shader uniforms — zero CPU matrix math or buffer uploads.
+      this.asteroidSwarm.update(simS)
     }
 
     // Camera Fly-To & Up-Close Focus Lerping — supports all celestial bodies
@@ -4091,21 +4086,32 @@ export class GlobeEngine {
 
   private makeConstellations(): THREE.Group {
     const group = new THREE.Group()
+    let totalVertices = 0
+    for (const c of CONSTELLATIONS) totalVertices += c.points.length
+
+    const positions = new Float32Array(totalVertices * 3)
+    let cursor = 0
     for (const c of CONSTELLATIONS) {
-      const pts: THREE.Vector3[] = []
       for (const p of c.points) {
-        pts.push(new THREE.Vector3(p[0], p[1], p[2]))
+        positions[cursor++] = p[0]
+        positions[cursor++] = p[1]
+        positions[cursor++] = p[2]
       }
-      const geo = new THREE.BufferGeometry().setFromPoints(pts)
-      const mat = new THREE.LineBasicMaterial({
-        color: 0x4477aa,
-        transparent: true,
-        opacity: 0.28,
-        blending: THREE.AdditiveBlending,
-      })
-      const line = new THREE.LineSegments(geo, mat)
-      group.add(line)
     }
+
+    // All 88 IAU constellation stick figures merged into one LineSegments draw call.
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x4477aa,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+    })
+    const lines = new THREE.LineSegments(geo, mat)
+    lines.name = 'iau-constellations-merged'
+    lines.frustumCulled = false
+    group.add(lines)
     return group
   }
 

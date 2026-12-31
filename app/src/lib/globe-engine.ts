@@ -32,13 +32,16 @@ import {
   getBodyEquatorialBasis,
   getGeocentricScenePositions,
   getSatelliteScenePosition,
+  heliocentricPositionAu,
   samplePlanetOrbitScene,
   sampleSatelliteOrbitScene,
   type CartesianPosition,
   type PlanetaryBodyId,
   type SatelliteBodyId,
 } from './orbital-mechanics'
-import { COMETS, COMET_MARKER_RADIUS, type CometDefinition } from './comets'
+import { COMETS, type CometDefinition } from './comets'
+import { createCometVisual, type CometVisualRuntime } from './comet-effects'
+import { createEnceladusPlume, type EnceladusPlumeRuntime } from './enceladus-plume'
 import {
   getLagrangePoints,
   getLagrangeScenePosition,
@@ -232,6 +235,22 @@ const PROBE_TRAJECTORY_COLORS: Record<string, number> = {
   'europa-clipper': 0xfbbf24,
   juno: 0xfb923c,
   'parker-solar-probe': 0xf97316,
+  bepicolombo: 0xf472b6,
+  psyche: 0xa78bfa,
+  juice: 0x2dd4bf,
+  lucy: 0xfacc15,
+}
+
+export interface SurfaceObserverState {
+  bodyId: CelestialBodyId
+  lat: number
+  lon: number
+  label: string
+}
+
+interface ActiveSurfaceView extends SurfaceObserverState {
+  azimuth: number
+  elevation: number
 }
 
 /** Runtime state for a rendered planet or moon */
@@ -247,6 +266,7 @@ interface PlanetRuntime {
   jupiterRing?: JupiterRingRuntime
   saturnRing?: SaturnRingRuntime
   bandRing?: ShadowedBandRingRuntime
+  enceladusPlume?: EnceladusPlumeRuntime
   extraCloudsMat?: THREE.ShaderMaterial
   minorMoonPoints?: THREE.Points
   moons: PlanetRuntime[]
@@ -296,6 +316,7 @@ export interface EngineCallbacks {
   onSelectBody?: (bodyId: CelestialBodyId) => void
   onSelectProbe?: (probe: DeepSpaceProbe) => void
   onTargetChanged?: (bodyId: CelestialBodyId) => void
+  onSurfaceViewChanged?: (view: SurfaceObserverState | null) => void
   onTourEnded?: () => void
 }
 
@@ -966,6 +987,9 @@ export class GlobeEngine {
   private flyToActive = false
   private flyToStartTime = 0
   private flyToDurationMs = FLY_TO_MAX_MS
+  private surfaceView: ActiveSurfaceView | null = null
+  private lastSurfaceDragPos = { x: 0, y: 0 }
+  private deferredCompileTimer: number | null = null
   private reducedMotion = false
   private reducedMotionQuery: MediaQueryList | null = null
   /** Fraction of each satellite group currently drawn; 1 means no thinning. */
@@ -1500,16 +1524,31 @@ export class GlobeEngine {
     // Running the composer on a HalfFloatType multisampled target preserves true
     // HDR dynamic range for the Sun/stars (> 1.15) while eliminating jagged edges
     // on planetary limbs and orbit arcs; OutputPass applies AgXToneMapping once.
-    const msaaSamples = this.renderer.capabilities.isWebGL2
-      ? Math.min(4, this.renderer.capabilities.maxSamples || 4)
-      : 0
+    const gl = this.renderer.getContext()
+    const debugExt = gl.getExtension('WEBGL_debug_renderer_info')
+    const rendererInfo = String(
+      (debugExt ? gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL) : null) ??
+        gl.getParameter(gl.RENDERER) ??
+        '',
+    )
+    const isSoftwareRenderer =
+      /swiftshader|llvmpipe|softpipe|software|mesa offscreen|basic render driver/i.test(
+        rendererInfo,
+      )
+    const msaaSamples =
+      this.renderer.capabilities.isWebGL2 && !isSoftwareRenderer
+        ? Math.min(4, this.renderer.capabilities.maxSamples || 4)
+        : 0
     const hdrRenderTarget = new THREE.WebGLRenderTarget(initW, initH, {
-      type: THREE.HalfFloatType,
+      type: isSoftwareRenderer ? THREE.UnsignedByteType : THREE.HalfFloatType,
       samples: msaaSamples,
     })
     this.composer = new EffectComposer(this.renderer, hdrRenderTarget)
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.bloom = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.36, 0.42, 1.15)
+    if (isSoftwareRenderer) {
+      this.bloom.enabled = false
+    }
     this.composer.addPass(this.bloom)
     this.composer.addPass(new OutputPass())
     this.applySize()
@@ -1526,11 +1565,21 @@ export class GlobeEngine {
     this.resizeObserver = new ResizeObserver(() => this.applySize())
     this.resizeObserver.observe(container)
     document.addEventListener('visibilitychange', this.onVisibility)
-    if (typeof this.renderer.compileAsync === 'function') {
-      void this.renderer.compileAsync(this.scene, this.camera).catch(() => {})
+    // Defer offscreen shader pre-warming until after initial paint, and only on
+    // hardware GPUs that support non-blocking parallel shader compilation.
+    if (
+      !isSoftwareRenderer &&
+      typeof this.renderer.compileAsync === 'function' &&
+      gl.getExtension('KHR_parallel_shader_compile')
+    ) {
+      this.deferredCompileTimer = window.setTimeout(() => {
+        this.deferredCompileTimer = null
+        if (this.disposed) return
+        void this.renderer.compileAsync(this.scene, this.camera).catch(() => {})
+      }, 1500)
     }
 
-    this.loop()
+    this.raf = requestAnimationFrame(this.loop)
   }
 
   // ─── Planet Factory ─────────────────────────────────────────────────────
@@ -1966,6 +2015,13 @@ export class GlobeEngine {
       mesh.add(ring)
     }
 
+    // Enceladus south-polar cryovolcanic water-ice geyser plume
+    let enceladusPlume: EnceladusPlumeRuntime | undefined
+    if (def.id === 'enceladus') {
+      enceladusPlume = createEnceladusPlume(def.radius, this.renderer.getPixelRatio())
+      mesh.add(enceladusPlume.group)
+    }
+
     // Add historic landing sites to planet/moon surface (hidden by default to keep surfaces clean)
     const sites = LANDING_SITES.filter((s) => s.bodyId === def.id)
     if (sites.length > 0) {
@@ -2026,6 +2082,7 @@ export class GlobeEngine {
       jupiterRing,
       saturnRing,
       bandRing,
+      enceladusPlume,
       extraCloudsMat,
       minorMoonPoints,
       moons: moonRTs,
@@ -2611,6 +2668,7 @@ export class GlobeEngine {
 
   private onPointerDown = (e: PointerEvent) => {
     this.downPos = { x: e.clientX, y: e.clientY }
+    this.lastSurfaceDragPos = { x: e.clientX, y: e.clientY }
     this.isPointerDown = true
     this.controls.autoRotate = false
   }
@@ -2625,6 +2683,7 @@ export class GlobeEngine {
 
   private onPointerUp = (e: PointerEvent) => {
     this.isPointerDown = false
+    if (this.surfaceView) return
     const moved = Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y)
     if (moved > 5) return // globe drag — never a selection
     const idx = this.pick(e.clientX, e.clientY, 12)
@@ -2725,6 +2784,23 @@ export class GlobeEngine {
   }
 
   private onPointerMove = (e: PointerEvent) => {
+    if (this.surfaceView) {
+      if (this.isPointerDown) {
+        if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+          this.isPointerDown = false
+          return
+        }
+        const dx = e.clientX - this.lastSurfaceDragPos.x
+        const dy = e.clientY - this.lastSurfaceDragPos.y
+        this.lastSurfaceDragPos = { x: e.clientX, y: e.clientY }
+        this.surfaceView.azimuth -= dx * 0.0042
+        this.surfaceView.elevation = Math.max(
+          -0.22,
+          Math.min(1.48, this.surfaceView.elevation + dy * 0.0038),
+        )
+      }
+      return
+    }
     if (this.isPointerDown) return // dragging (OrbitControls rotate) — skip picking
     const now = performance.now()
     if (now - this.lastHoverCheck < 120) return
@@ -2827,7 +2903,7 @@ export class GlobeEngine {
     }
     const planetPositions = getGeocentricScenePositions(simMs)
     this.updateSun(simMs, planetPositions.sun)
-    this.updateComets(planetPositions)
+    this.updateComets(simMs, nowS, planetPositions)
     this.updateLagrangePoints(simMs, performance.now())
     if (this.probeGroup?.visible) {
       for (const probe of this.probeGroup.children) {
@@ -2910,8 +2986,10 @@ export class GlobeEngine {
       this.asteroidSwarm.update(simS)
     }
 
-    // Camera Fly-To & Up-Close Focus Lerping — supports all celestial bodies
-    if (this.isCinematicTourActive) {
+    // Camera Fly-To, Surface Observer & Up-Close Focus Lerping — supports all celestial bodies
+    if (this.surfaceView) {
+      this.applySurfaceObserverCamera()
+    } else if (this.isCinematicTourActive) {
       const now = performance.now()
       const audioElapsedS = (now - this.tourStartTime) / 1000
       if (audioElapsedS >= this.tourAudioDurationS) {
@@ -3078,7 +3156,9 @@ export class GlobeEngine {
       }
     }
 
-    this.controls.update()
+    if (!this.surfaceView) {
+      this.controls.update()
+    }
     this.updateTextureLod()
     this.sunOccluders[0].center.copy(this.earth.position)
     this.sunOccluders[1].center.copy(this.moon.position)
@@ -3191,6 +3271,9 @@ export class GlobeEngine {
     if (prt.bandRing) {
       prt.bandRing.update(bodySunDir, mesh.position, spinZ)
     }
+    if (prt.enceladusPlume) {
+      prt.enceladusPlume.update(nowS, bodySunDir, this.reducedMotion)
+    }
 
     // Moon receives parent-planet eclipse umbra + phase-dependent parent planetshine.
     if (def.parent && parentPos && parentRadius > 0) {
@@ -3292,6 +3375,7 @@ export class GlobeEngine {
     if (!Number.isFinite(audioDurationS) || audioDurationS <= 0) {
       throw new Error(`Cinematic tour requires a valid narration duration, received ${audioDurationS}`)
     }
+    if (this.surfaceView) this.exitSurfaceView(false)
     this.isCinematicTourActive = true
     this.tourTargetIndex = 0
     this.tourAudioDurationS = audioDurationS
@@ -3404,7 +3488,167 @@ export class GlobeEngine {
     this.moonLod.request()
   }
 
+  /**
+   * Places the observer camera directly above a surface coordinate on any
+   * planet or moon so the user can pan 360° across the local sky, rings,
+   * moons, Milky Way, and AM0 white Sun while riding with the rotating world.
+   */
+  enterSurfaceView(bodyId: CelestialBodyId, lat: number, lon: number, label: string): boolean {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+      return false
+    }
+    const info = this.getTargetBodyInfo(bodyId)
+    if (!info) return false
+
+    this.isCinematicTourActive = false
+    this.flyToActive = false
+    this.focusTarget = bodyId
+    if (bodyId === 'moon') this.loadMoonHighResolution()
+    info.ensureLoaded?.()
+    this.pinMarker.visible = false
+    this.controls.enabled = false
+    this.controls.autoRotate = false
+
+    // Tight near plane keeps the curved local horizon clean without clipping nearby terrain.
+    this.camera.near = Math.max(0.00015, Math.min(0.02, info.radius * 0.0012))
+    this.camera.updateProjectionMatrix()
+
+    // Compute smart initial sky gaze: prefer host planet (for moons), else Sun, else East horizon.
+    info.mesh.updateMatrixWorld(true)
+    const localPos = latLonToBodyLocal(lat, lon, info.radius * 1.0045)
+    const localUp = localPos.clone().normalize()
+    const rawEast = new THREE.Vector3().crossVectors(Z_AXIS, localUp)
+    const localEast = rawEast.lengthSq() > 1e-6 ? rawEast.normalize() : new THREE.Vector3(0, 1, 0)
+    const localNorth = new THREE.Vector3().crossVectors(localUp, localEast).normalize()
+
+    const worldPos = localPos.clone().applyMatrix4(info.mesh.matrixWorld)
+    const worldUp = localUp.clone().transformDirection(info.mesh.matrixWorld).normalize()
+    const worldEast = localEast.clone().transformDirection(info.mesh.matrixWorld).normalize()
+    const worldNorth = localNorth.clone().transformDirection(info.mesh.matrixWorld).normalize()
+
+    let azimuth = Math.PI * 0.5
+    let elevation = 0.24
+
+    const aimTarget = (targetWorld: THREE.Vector3): boolean => {
+      const toTarget = this.tmpVec1.copy(targetWorld).sub(worldPos)
+      if (toTarget.lengthSq() < 1e-8) return false
+      toTarget.normalize()
+      const upDot = toTarget.dot(worldUp)
+      if (upDot < -0.04) return false
+      const nDot = toTarget.dot(worldNorth)
+      const eDot = toTarget.dot(worldEast)
+      azimuth = Math.atan2(eDot, nDot)
+      elevation = Math.max(0.08, Math.min(1.25, Math.asin(Math.max(-1, Math.min(1, upDot)))))
+      return true
+    }
+
+    const parentPos = this.findParentWorldPosition(bodyId)
+    const aimedAtParent = parentPos ? aimTarget(parentPos) : false
+    if (!aimedAtParent) {
+      aimTarget(this.sun.position)
+    }
+
+    this.surfaceView = { bodyId, lat, lon, label, azimuth, elevation }
+    this.applySurfaceObserverCamera()
+    this.cb.onSurfaceViewChanged?.({ bodyId, lat, lon, label })
+    return true
+  }
+
+  /** Leaves surface observer mode and smoothly returns camera controls to orbital view. */
+  exitSurfaceView(flyBackToOrbit = true) {
+    if (!this.surfaceView) return
+    const bodyId = this.surfaceView.bodyId
+    this.surfaceView = null
+    this.camera.up.set(0, 0, 1)
+    this.controls.enabled = true
+    this.controls.autoRotate = !this.reducedMotion
+
+    const info = this.getTargetBodyInfo(bodyId)
+    if (info) {
+      this.camera.near = Math.max(0.001, Math.min(0.1, info.radius * 0.08))
+      this.camera.updateProjectionMatrix()
+      this.controls.minDistance = Math.max(0.005, info.radius * 1.1)
+      this.controls.maxDistance = 8000.0
+      if (flyBackToOrbit) {
+        info.mesh.getWorldPosition(this.tmpVec1)
+        const outward = this.camera.position.clone().sub(this.tmpVec1)
+        if (outward.lengthSq() < 1e-6) outward.set(0, -1, 0.4)
+        outward.normalize()
+        this.flyToStartCam.copy(this.tmpVec1).addScaledVector(outward, info.radius * 1.55)
+        this.flyToStartTarget.copy(this.tmpVec1)
+        this.controls.target.copy(this.tmpVec1)
+        this.camera.position.copy(this.flyToStartCam)
+        this.flyToActive = true
+        this.flyToStartTime = performance.now()
+        this.flyToDurationMs = this.reducedMotion ? 0 : 750
+        this.hasLastFocusPos = false
+      }
+    }
+    this.cb.onSurfaceViewChanged?.(null)
+  }
+
+  isSurfaceViewActive(): boolean {
+    return this.surfaceView !== null
+  }
+
+  private findParentWorldPosition(bodyId: CelestialBodyId): THREE.Vector3 | null {
+    if (bodyId === 'moon') {
+      return this.earth.getWorldPosition(this.tmpVec4)
+    }
+    for (const prt of this.planetRuntimes) {
+      for (const m of prt.moons) {
+        if (m.def.id === bodyId) {
+          return prt.mesh.getWorldPosition(this.tmpVec4)
+        }
+      }
+    }
+    return null
+  }
+
+  private applySurfaceObserverCamera() {
+    if (!this.surfaceView) return
+    const info = this.getTargetBodyInfo(this.surfaceView.bodyId)
+    if (!info) {
+      this.exitSurfaceView(false)
+      return
+    }
+    info.mesh.updateMatrixWorld(true)
+    const localPos = latLonToBodyLocal(
+      this.surfaceView.lat,
+      this.surfaceView.lon,
+      info.radius * 1.0045,
+    )
+    const localUp = this.tmpVec1.copy(localPos).normalize()
+    const rawEast = this.tmpVec2.crossVectors(Z_AXIS, localUp)
+    if (rawEast.lengthSq() > 1e-6) rawEast.normalize()
+    else rawEast.set(0, 1, 0)
+    const localNorth = this.tmpVec3.crossVectors(localUp, rawEast).normalize()
+
+    const worldPos = localPos.applyMatrix4(info.mesh.matrixWorld)
+    const worldUp = localUp.transformDirection(info.mesh.matrixWorld).normalize()
+    const worldEast = rawEast.transformDirection(info.mesh.matrixWorld).normalize()
+    const worldNorth = localNorth.transformDirection(info.mesh.matrixWorld).normalize()
+
+    const cosEl = Math.cos(this.surfaceView.elevation)
+    const sinEl = Math.sin(this.surfaceView.elevation)
+    const cosAz = Math.cos(this.surfaceView.azimuth)
+    const sinAz = Math.sin(this.surfaceView.azimuth)
+
+    const lookOffset = Math.max(0.5, info.radius * 2.0)
+    const lookTarget = this.tmpVec4
+      .copy(worldPos)
+      .addScaledVector(worldNorth, cosEl * cosAz * lookOffset)
+      .addScaledVector(worldEast, cosEl * sinAz * lookOffset)
+      .addScaledVector(worldUp, sinEl * lookOffset)
+
+    this.camera.position.copy(worldPos)
+    this.camera.up.copy(worldUp)
+    this.camera.lookAt(lookTarget)
+    this.controls.target.copy(lookTarget)
+  }
+
   setFocusTarget(target: CelestialBodyId) {
+    if (this.surfaceView) this.exitSurfaceView(false)
     const isSameTarget = this.focusTarget === target
     this.focusTarget = target
     this.pinMarker.visible = false
@@ -3542,6 +3786,7 @@ export class GlobeEngine {
 
   /** Smoothly aims the camera at a deep-space probe's current Horizons scene position. */
   focusProbe(probeId: string): boolean {
+    if (this.surfaceView) this.exitSurfaceView(false)
     const simMs = this.cb.getSimTime()
     const heliocentric = getProbeHeliocentricAu(probeId, simMs)
     if (!heliocentric) return false
@@ -3849,7 +4094,11 @@ export class GlobeEngine {
       this.gibsMesh.visible = false
       if (this.gibsTexture) {
         this.gibsTexture.dispose()
-        this.gibsTexture = null
+        if (this.deferredCompileTimer !== null) {
+      window.clearTimeout(this.deferredCompileTimer)
+      this.deferredCompileTimer = null
+    }
+    this.gibsTexture = null
         this.gibsMat.map = null
         this.gibsMat.needsUpdate = true
       }
@@ -3938,9 +4187,8 @@ export class GlobeEngine {
   }
 
   /**
-   * Comets are drawn as an orbit outline plus a position marker. A few-kilometre
-   * nucleus cannot be resolved at Solar-System scale, so the marker is a fixed
-   * size for every comet rather than a scaled sphere pretending to be one.
+   * Comets are drawn as an orbit outline plus a solar-distance-scaled coma,
+   * straight anti-solar CO+ ion tail, and orbital-lagging warm dust tail.
    */
   private makeComets(): THREE.Group {
     const group = new THREE.Group()
@@ -3964,12 +4212,9 @@ export class GlobeEngine {
       orbit.name = 'orbit'
       cometNode.add(orbit)
 
-      const marker = new THREE.Mesh(
-        new THREE.SphereGeometry(COMET_MARKER_RADIUS, 12, 12),
-        new THREE.MeshBasicMaterial({ color: 0xd8f4ff }),
-      )
-      marker.name = 'marker'
-      cometNode.add(marker)
+      const visual = createCometVisual(comet)
+      cometNode.userData.cometVisual = visual
+      cometNode.add(visual.group)
 
       group.add(cometNode)
     }
@@ -3980,18 +4225,43 @@ export class GlobeEngine {
     if (this.cometGroup) this.cometGroup.visible = v
   }
 
-  private updateComets(planetPositions: ReturnType<typeof getGeocentricScenePositions>) {
+  private updateComets(
+    simMs: number,
+    nowS: number,
+    planetPositions: ReturnType<typeof getGeocentricScenePositions>,
+  ) {
     if (!this.cometGroup?.visible) return
+    const velocityStepMs = 6 * 3_600_000
     for (const cometNode of this.cometGroup.children) {
       const comet = cometNode.userData.comet as CometDefinition | undefined
-      if (!comet) throw new Error(`Comet scene node is missing its definition: ${cometNode.name}`)
+      const visual = cometNode.userData.cometVisual as CometVisualRuntime | undefined
+      if (!comet || !visual) {
+        throw new Error(`Comet scene node is missing its definition: ${cometNode.name}`)
+      }
       const position = planetPositions[comet.id]
-      const marker = cometNode.getObjectByName('marker')
       const orbit = cometNode.getObjectByName('orbit')
-      if (!position || !marker || !orbit) {
+      if (!position || !orbit) {
         throw new Error(`Incomplete comet scene node for ${comet.designation}`)
       }
-      marker.position.set(position.x, position.y, position.z)
+
+      const helioNow = heliocentricPositionAu(comet.id, simMs)
+      const helioNext = heliocentricPositionAu(comet.id, simMs + velocityStepMs)
+      const heliocentricAu = Math.hypot(helioNow.x, helioNow.y, helioNow.z)
+
+      this.tmpVec1.set(position.x, position.y, position.z)
+      this.tmpVec2
+        .set(helioNext.x - helioNow.x, helioNext.y - helioNow.y, helioNext.z - helioNow.z)
+      const velDir = this.tmpVec2.lengthSq() > 1e-14 ? this.tmpVec2.normalize() : null
+
+      visual.update({
+        worldPos: this.tmpVec1,
+        sunPos: this.sun.position,
+        velocityDir: velDir,
+        heliocentricAu,
+        timeS: nowS,
+        reducedMotion: this.reducedMotion,
+      })
+
       // The sampled orbit is heliocentric while the scene is Earth-centred, so
       // it rides with the Sun instead of staying pinned to the origin.
       orbit.position.copy(this.sun.position)
@@ -4122,6 +4392,10 @@ export class GlobeEngine {
     // does not reach, so they are released explicitly.
     this.moonLod?.release()
     this.gibsTexture?.dispose()
+    if (this.deferredCompileTimer !== null) {
+      window.clearTimeout(this.deferredCompileTimer)
+      this.deferredCompileTimer = null
+    }
     this.gibsTexture = null
     const releaseLods = (runtimes: PlanetRuntime[]) => {
       for (const runtime of runtimes) {

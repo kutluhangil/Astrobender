@@ -5,10 +5,18 @@ import { pickLanguage, type UiLanguage } from '@/lib/ui-language'
 interface LandingSiteModalProps {
   site: LandingSite
   onClose: () => void
+  onViewFromSurface?: () => void
+  isSurfaceViewActive?: boolean
   language?: UiLanguage
 }
 
-export default function LandingSiteModal({ site, onClose, language = 'tr' }: LandingSiteModalProps) {
+export default function LandingSiteModal({
+  site,
+  onClose,
+  onViewFromSurface,
+  isSurfaceViewActive = false,
+  language = 'tr',
+}: LandingSiteModalProps) {
   const dialogRef = useDialogFocus(onClose)
   const isLanding = !site.kind || site.kind === 'landing'
   const siteName = language === 'tr' ? site.nameTr : site.name
@@ -77,16 +85,36 @@ export default function LandingSiteModal({ site, onClose, language = 'tr' }: Lan
           {language === 'en' && site.detailsEn ? site.detailsEn : site.detailsTr}
         </span>
       </div>
-      {site.sourceUrl && (
-        <a
-          href={site.sourceUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-2 inline-flex font-mono text-[8px] uppercase tracking-[0.15em] text-amber-300/75 hover:text-amber-200"
-        >
-          {pickLanguage(language, 'Resmî kaynak', 'Official source')} ↗
-        </a>
-      )}
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        {onViewFromSurface && (
+          <button
+            type="button"
+            onClick={onViewFromSurface}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors ${
+              isSurfaceViewActive
+                ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30'
+                : 'border-amber-400/45 bg-amber-500/15 text-amber-100 hover:border-amber-300/75 hover:bg-amber-500/25'
+            }`}
+          >
+            <span aria-hidden="true">👁️</span>
+            <span>
+              {isSurfaceViewActive
+                ? pickLanguage(language, 'Yörüngeye Dön', 'Return to Orbit')
+                : pickLanguage(language, 'Yüzeyden Bak', 'View from Surface')}
+            </span>
+          </button>
+        )}
+        {site.sourceUrl && (
+          <a
+            href={site.sourceUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex font-mono text-[8px] uppercase tracking-[0.15em] text-amber-300/75 hover:text-amber-200"
+          >
+            {pickLanguage(language, 'Resmî kaynak', 'Official source')} ↗
+          </a>
+        )}
+      </div>
     </div>
   )
 }

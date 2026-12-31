@@ -144,7 +144,7 @@ const DATASETS: SourceDataset[] = [
     labelTr: 'Sonda efemerisi',
     labelEn: 'Probe ephemeris',
     sourceUrl: 'https://ssd.jpl.nasa.gov/horizons/',
-    verifiedAt: '2026-11-28',
+    verifiedAt: '2026-12-31',
     maxAgeDays: SOURCE_REVIEW_MAX_AGE_DAYS,
     why: 'The baked Horizons table also has a hard coverage window; see scripts/check-source-freshness.mjs.',
   },

@@ -1121,7 +1121,24 @@ function buildScene(renderer: THREE.WebGLRenderer, P: BeltPlanetParams, paramsRe
   }
 
   // ---- post ----------------------------------------------------------------------
-  const sceneTarget = keep(new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }))
+  const gl = renderer.getContext()
+  const debugExt = gl.getExtension("WEBGL_debug_renderer_info")
+  const rendererInfo = String(
+    (debugExt ? gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL) : null) ??
+      gl.getParameter(gl.RENDERER) ??
+      "",
+  )
+  const isSoftwareRenderer =
+    /swiftshader|llvmpipe|softpipe|software|mesa offscreen|basic render driver/i.test(rendererInfo)
+  const sceneTarget = keep(
+    new THREE.WebGLRenderTarget(
+      4,
+      4,
+      isSoftwareRenderer
+        ? { type: THREE.UnsignedByteType, samples: 0 }
+        : { type: THREE.HalfFloatType, samples: 4 },
+    ),
+  )
   const postMat = keep(
     new THREE.ShaderMaterial({
       uniforms: {

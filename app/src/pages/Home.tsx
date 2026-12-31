@@ -1,6 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as satellite from 'satellite.js'
-import { GlobeEngine } from '@/lib/globe-engine'
+import { GlobeEngine, type SurfaceObserverState } from '@/lib/globe-engine'
 import { formatUtc, tleAge, UI_GROUPS } from '@/lib/satellites'
 import { satrecFromElements } from '@/lib/omm'
 import type { SatInfo } from '@/lib/satellites'
@@ -150,6 +150,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   const [focusBody, setFocusBody] = useState<CelestialBodyId>(() => initialDeepLink.body ?? 'earth')
   const [bodySelectionRevision, setBodySelectionRevision] = useState(0)
   const [selectedPin, setSelectedPin] = useState<{ lat: number; lon: number; text: string; landingSite?: LandingSite | null } | null>(null)
+  const [surfaceView, setSurfaceView] = useState<SurfaceObserverState | null>(null)
   const fpsRef = useRef<HTMLDivElement | null>(null)
 
   // Panel visibility states
@@ -1022,6 +1023,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
         setBodyInfoOpen(false)
       },
       onTargetChanged: (body) => setFocusBody(body),
+      onSurfaceViewChanged: (view) => setSurfaceView(view),
       onTourEnded: () => setIsCinematicTourActive(false),
       orbitProvider,
       footprintProvider,
@@ -1184,10 +1186,14 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     engineRef.current?.setFollow(follow)
   }, [follow])
 
-  // Escape clears the selection and closes mobile panels
+  // Escape clears the selection, exits surface view, and closes mobile panels
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (engineRef.current?.isSurfaceViewActive()) {
+          engineRef.current.exitSurfaceView()
+          return
+        }
         selectSat(null)
         setSelectedProbe(null)
         setTransferOpen(false)
@@ -1198,6 +1204,24 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [selectSat])
+
+  const handleToggleSurfaceView = useCallback(
+    (bodyId: CelestialBodyId, lat: number, lon: number, label: string) => {
+      const engine = engineRef.current
+      if (!engine) return
+      if (engine.isSurfaceViewActive()) {
+        engine.exitSurfaceView()
+        return
+      }
+      selectSat(null)
+      setSelectedProbe(null)
+      setSelectedPin(null)
+      setLayersOpen(false)
+      setMobilePlanetInfoOpen(false)
+      engine.enterSurfaceView(bodyId, lat, lon, label)
+    },
+    [selectSat],
+  )
 
   // Close layers when tapping 3D canvas on mobile
   const handleCanvasClick = useCallback(() => {
@@ -1601,6 +1625,31 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
         />
       </div>
 
+      {/* ============ ACTIVE SURFACE OBSERVER BANNER ============ */}
+      {surfaceView && (
+        <div
+          data-hud-surface
+          role="status"
+          aria-live="polite"
+          className="pointer-events-auto fixed left-1/2 top-[76px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-cyan-400/45 bg-[#08101c]/90 px-4 py-2 font-mono text-[11px] text-cyan-100 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur-xl"
+        >
+          <span aria-hidden="true">👁️</span>
+          <div className="min-w-0">
+            <span className="font-semibold text-white">{surfaceView.label}</span>
+            <span className="ml-2 hidden text-[10px] text-cyan-300/80 sm:inline">
+              {t('Gökyüzünü sürükleyerek incele', 'Drag to pan the sky')}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => engineRef.current?.exitSurfaceView()}
+            className="shrink-0 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-cyan-100 transition-colors hover:bg-cyan-500/35"
+          >
+            {t('Yörüngeye Dön', 'Return to Orbit')}
+          </button>
+        </div>
+      )}
+
       {/* ============ TARGET COORDINATES PIN BADGE ============ */}
       {selectedPin && (
         <div data-hud-surface className="absolute left-3 right-3 top-[155px] z-30 flex items-center gap-3 rounded-xl border border-sky-400/40 bg-[#0a0e14]/85 px-4 py-2.5 backdrop-blur-xl shadow-[0_0_15px_rgba(56,189,248,0.25)] md:left-auto md:right-7 md:top-[84px] md:w-[326px]">
@@ -1618,9 +1667,30 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
                 : selectedPin.text}
             </div>
           </div>
+          {focusBody !== 'sun' && (
+            <button
+              type="button"
+              onClick={() =>
+                handleToggleSurfaceView(
+                  selectedPin.landingSite?.bodyId ?? focusBody,
+                  selectedPin.lat,
+                  selectedPin.lon,
+                  selectedPin.landingSite
+                    ? (uiLanguage === 'tr' ? selectedPin.landingSite.nameTr : selectedPin.landingSite.name)
+                    : selectedPin.text,
+                )
+              }
+              className="shrink-0 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-2 py-1 font-mono text-[9.5px] font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/30"
+              title={t('Bu noktadan gökyüzüne bak', 'Look out at the sky from this surface point')}
+            >
+              {surfaceView
+                ? t('Yörünge', 'Orbit')
+                : t('Yüzeyden Bak', 'Surface')}
+            </button>
+          )}
           <button
             onClick={() => setSelectedPin(null)}
-            className="ml-2 shrink-0 rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+            className="ml-1 shrink-0 rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white"
             aria-label={t('Seçili koordinatı kapat', 'Close selected coordinates')}
           >
             ✕
@@ -1942,6 +2012,16 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
           <LandingSiteModal
             site={selectedPin.landingSite}
             language={uiLanguage}
+            isSurfaceViewActive={surfaceView !== null}
+            onViewFromSurface={() => {
+              const site = selectedPin.landingSite!
+              handleToggleSurfaceView(
+                site.bodyId,
+                site.lat,
+                site.lon,
+                uiLanguage === 'tr' ? site.nameTr : site.name,
+              )
+            }}
             onClose={() => setSelectedPin(null)}
           />
         </LazyPanelBoundary>

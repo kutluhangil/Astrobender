@@ -30,7 +30,7 @@ test('landing page keeps headline and enter CTA inside desktop and mobile viewpo
 test('desktop observatory keeps its primary HUD controls inside the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/#observatory')
-  await expect(page.locator('canvas')).toBeVisible()
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
 
   for (const locator of [
     page.getByRole('heading', { name: /A STROBENDER/ }),
@@ -45,7 +45,7 @@ test('desktop observatory keeps its primary HUD controls inside the viewport', a
 test('mobile observatory keeps essential controls reachable and opens disclosures', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/#observatory')
-  await expect(page.locator('canvas')).toBeVisible()
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
 
   const search = page.getByRole('textbox', { name: 'Gözlemevinde ara' })
   expectInsideViewport(await search.boundingBox(), 390, 844)

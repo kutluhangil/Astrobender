@@ -170,8 +170,18 @@ export default defineConfig({
       },
     },
   },
-  // Optimize dependency pre-bundling
+  // Optimize dependency pre-bundling so lazy-loaded observatory chunks never
+  // trigger mid-session Vite re-optimization reloads in dev or E2E runs.
   optimizeDeps: {
-    include: ['three', 'satellite.js'],
+    include: [
+      'three',
+      'three/examples/jsm/controls/OrbitControls.js',
+      'three/examples/jsm/postprocessing/EffectComposer.js',
+      'three/examples/jsm/postprocessing/RenderPass.js',
+      'three/examples/jsm/postprocessing/UnrealBloomPass.js',
+      'three/examples/jsm/postprocessing/OutputPass.js',
+      'satellite.js',
+      'astronomy-engine',
+    ],
   },
 })

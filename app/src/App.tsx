@@ -7,6 +7,16 @@ import type { UiLanguage } from './lib/ui-language'
 const loadHome = () => import('./pages/Home')
 const Home = lazy(loadHome)
 
+// Start fetching the observatory chunk immediately on deep links / #observatory
+// so it downloads in parallel with initial React hydration instead of waiting
+// for the first render pass.
+if (
+  typeof window !== 'undefined' &&
+  shouldSkipLanding(window.location.search, window.location.hash)
+) {
+  void loadHome()
+}
+
 export default function App() {
   const [view, setView] = useState<'landing' | 'observatory'>(() =>
     shouldSkipLanding(window.location.search, window.location.hash) ? 'observatory' : 'landing',

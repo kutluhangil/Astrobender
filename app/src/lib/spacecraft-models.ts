@@ -182,6 +182,79 @@ export function createSpacecraftModel(probe: DeepSpaceProbe, accentHex: number):
       panel.rotation.y = side * 0.35
       group.add(panel)
     }
+  } else if (probe.id === 'bepicolombo') {
+    // ESA Mercury Planetary Orbiter: ceramic white thermal radiator + single canted solar wing
+    const bus = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.12), shieldSilver)
+    group.add(bus)
+
+    const dish = new THREE.Mesh(makeDishGeometry(0.08, 0.025), whiteDish)
+    dish.position.set(0, 0.055, 0.02)
+    dish.rotation.x = -Math.PI / 3
+    group.add(dish)
+
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.065, 0.007), solarBlue)
+    wing.position.set(0.195, 0, 0)
+    wing.rotation.x = 0.35
+    group.add(wing)
+
+    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.18, 6), darkMetal)
+    boom.rotation.z = Math.PI / 2
+    boom.position.set(-0.14, 0, -0.01)
+    group.add(boom)
+  } else if (probe.id === 'psyche') {
+    // NASA Psyche: twin 5-panel cross-shaped Hall-thruster solar arrays
+    const bus = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.09, 0.11), shieldSilver)
+    group.add(bus)
+
+    const dish = new THREE.Mesh(makeDishGeometry(0.085, 0.025), whiteDish)
+    dish.position.set(0, 0, 0.065)
+    group.add(dish)
+
+    for (const side of [-1, 1]) {
+      const mainWing = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.065, 0.007), solarBlue)
+      mainWing.position.set(side * 0.19, 0, 0)
+      group.add(mainWing)
+      const crossWing = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.19, 0.007), solarBlue)
+      crossWing.position.set(side * 0.19, 0, 0)
+      group.add(crossWing)
+    }
+  } else if (probe.id === 'juice') {
+    // ESA JUICE: signature giant 85 m² cruciform solar wings + 16 m RIME radar antenna
+    const bus = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.10, 0.12), goldFoil)
+    group.add(bus)
+
+    const dish = new THREE.Mesh(makeDishGeometry(0.11, 0.03), whiteDish)
+    dish.position.z = 0.07
+    group.add(dish)
+
+    for (const side of [-1, 1]) {
+      const mainWing = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 0.007), solarBlue)
+      mainWing.position.set(side * 0.22, 0, 0)
+      group.add(mainWing)
+      const crossWing = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.22, 0.007), solarBlue)
+      crossWing.position.set(side * 0.20, 0, 0)
+      group.add(crossWing)
+    }
+
+    const rimeRadar = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.34, 6), darkMetal)
+    rimeRadar.position.set(0, 0, -0.04)
+    group.add(rimeRadar)
+  } else if (probe.id === 'lucy') {
+    // NASA Lucy: unmistakable twin 7.3 m circular UltraFlex fan-folded solar arrays
+    const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.09, 8), goldFoil)
+    bus.rotation.x = Math.PI / 2
+    group.add(bus)
+
+    const dish = new THREE.Mesh(makeDishGeometry(0.08, 0.025), whiteDish)
+    dish.position.z = 0.055
+    group.add(dish)
+
+    for (const side of [-1, 1]) {
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.007, 10), solarBlue)
+      disc.rotation.x = Math.PI / 2
+      disc.position.set(side * 0.205, 0, 0)
+      group.add(disc)
+    }
   } else {
     // Europa Clipper & general deep-space orbiter
     const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.11, 8), goldFoil)

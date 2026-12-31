@@ -23,6 +23,10 @@ const PROBE_COMMANDS = {
   'europa-clipper': '-159',
   juno: '-61',
   'parker-solar-probe': '-96',
+  bepicolombo: '-121',
+  psyche: '-255',
+  juice: '-28',
+  lucy: '-49',
 }
 
 const START = '2024-01-01'
@@ -36,6 +40,7 @@ const DEFAULT_STEP = '10d'
 const PROBE_STEPS = {
   'parker-solar-probe': '2d',
   juno: '5d',
+  bepicolombo: '5d',
 }
 
 function parseVectors(text, probeId) {

@@ -20,7 +20,7 @@ test('landing page renders AsteroidBeltPlanet, switches language, and enters obs
 
   await page.getByRole('button', { name: /Enter Observatory/ }).click()
   await expect(page).toHaveURL(/#observatory$/)
-  await expect(page.getByRole('heading', { name: /A STROBENDER/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /A STROBENDER/ })).toBeVisible({ timeout: 15_000 })
   await expect(page.getByRole('textbox', { name: 'Search the observatory' })).toBeVisible()
   expect(pageErrors).toEqual([])
 })
@@ -30,7 +30,7 @@ test.beforeEach(async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.goto('/#observatory')
-  await expect(page.locator('canvas')).toBeVisible()
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
   await expect(page.getByRole('heading', { name: /A STROBENDER/ })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Gözlemevinde ara' })).toBeVisible()
   expect(pageErrors).toEqual([])
@@ -169,10 +169,12 @@ test('deep-space missions read their positions from the baked Horizons table', a
   await page.getByRole('button', { name: /🛰️ Sondalar/ }).first().click()
   await page.getByRole('button', { name: '☄️ JPL Cisimleri' }).first().click()
   const panel = page.getByRole('region', { name: 'JPL Küçük Cisim Gözlemevi' })
-  await panel.getByRole('button', { name: /Görev 7/ }).click()
+  await panel.getByRole('button', { name: /Görev 11/ }).click()
   await expect(panel.getByText(/JPL Horizons vektör tablosundan okunuyor/)).toBeVisible()
   await expect(panel.getByText('🛰️ Voyager 1')).toBeVisible()
   await expect(panel.getByText('🛰️ Europa Clipper')).toBeVisible()
+  await expect(panel.getByText('🛰️ BepiColombo')).toBeVisible()
+  await expect(panel.getByText(/JUICE/)).toBeVisible()
   // Voyager 1 is past 160 au and Juno is at Jupiter; both come from the table.
   await expect(panel.getByText(/Güneş'e uzaklık: 1[67]\d\.\d\d AU/)).toBeVisible()
   await expect(panel.getByText(/Kapsam: 2024-\d\d → 20\d\d-\d\d/).first()).toBeVisible()

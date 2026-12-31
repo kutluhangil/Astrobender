@@ -17,9 +17,11 @@ interface DetailPanelProps {
   showOrbit: boolean
   showFoot: boolean
   follow: boolean
+  cupolaActive?: boolean
   onToggleOrbit: () => void
   onToggleFoot: () => void
   onToggleFollow: () => void
+  onToggleCupola?: () => void
   onClose: () => void
   language?: UiLanguage
 }
@@ -37,9 +39,11 @@ export default function DetailPanel({
   showOrbit,
   showFoot,
   follow,
+  cupolaActive = false,
   onToggleOrbit,
   onToggleFoot,
   onToggleFollow,
+  onToggleCupola,
   onClose,
   language = 'tr',
 }: DetailPanelProps) {
@@ -114,26 +118,46 @@ export default function DetailPanel({
         Epoch {sat.epochMs ? formatUtc(sat.epochMs) : t('bilinmiyor', 'unknown')}
       </div>
 
-      <div className="mt-3 flex gap-1.5 px-4 pb-4">
-        {(
-          [
-            [t('Yörünge', 'Orbit'), showOrbit, onToggleOrbit],
-            [t('İz Alanı', 'Footprint'), showFoot, onToggleFoot],
-            [t('Takip', 'Follow'), follow, onToggleFollow],
-          ] as const
-        ).map(([label, val, fn]) => (
+      <div className="mt-3 flex flex-col gap-1.5 px-4 pb-4">
+        <div className="flex gap-1.5">
+          {(
+            [
+              [t('Yörünge', 'Orbit'), showOrbit, onToggleOrbit],
+              [t('İz Alanı', 'Footprint'), showFoot, onToggleFoot],
+              [t('Takip', 'Follow'), follow, onToggleFollow],
+            ] as const
+          ).map(([label, val, fn]) => (
+            <button
+              key={label}
+              onClick={fn}
+              className={`flex-1 rounded-lg border px-2 py-1.5 font-mono text-[10px] tracking-wider transition-colors ${
+                val
+                  ? 'border-sky-400/40 bg-sky-400/15 text-sky-200'
+                  : 'border-white/10 text-slate-400 hover:bg-white/5'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {onToggleCupola && (
           <button
-            key={label}
-            onClick={fn}
-            className={`flex-1 rounded-lg border px-2 py-1.5 font-mono text-[10px] tracking-wider transition-colors ${
-              val
-                ? 'border-sky-400/40 bg-sky-400/15 text-sky-200'
-                : 'border-white/10 text-slate-400 hover:bg-white/5'
+            type="button"
+            onClick={onToggleCupola}
+            className={`w-full rounded-lg border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+              cupolaActive
+                ? 'border-sky-400/60 bg-sky-500/25 text-sky-100'
+                : 'border-cyan-400/35 bg-cyan-500/12 text-cyan-200 hover:bg-cyan-500/22'
             }`}
           >
-            {label}
+            🪟{' '}
+            {cupolaActive
+              ? t('Cupola’dan Çık', 'Exit Cupola')
+              : sat.norad === 25544
+                ? t('ISS Cupola Penceresinden Bak', 'View from ISS Cupola Window')
+                : t('Cupola Yörünge Bakışı', 'Cupola Orbital View')}
           </button>
-        ))}
+        )}
       </div>
     </div>
   )

@@ -69,6 +69,11 @@ import { CONSTELLATIONS } from './constellations'
 import { buildStarFieldBuffers, starMagnitude } from './star-catalog'
 import { buildDeepFieldStarBuffers } from './deep-field-stars'
 import { createDeepSpaceSkyDome, type DeepSpaceSkyDome } from './deep-space-sky'
+import {
+  createSurfaceSkyDome,
+  type LocalSkyPhase,
+  type SurfaceSkyDomeRuntime,
+} from './surface-sky'
 import { createJupiterRing, type JupiterRingRuntime } from './jupiter-ring'
 import {
   createSunEffects,
@@ -261,11 +266,25 @@ export interface SurfaceObserverState {
   lat: number
   lon: number
   label: string
+  sunElevationDeg?: number
+  skyPhase?: LocalSkyPhase
+  hasAtmosphere?: boolean
+}
+
+export interface CupolaObserverState {
+  satIndex: number
+  norad: number
+  label: string
 }
 
 interface ActiveSurfaceView extends SurfaceObserverState {
   azimuth: number
   elevation: number
+}
+
+interface ActiveCupolaView extends CupolaObserverState {
+  yaw: number
+  pitch: number
 }
 
 /** Runtime state for a rendered planet or moon */
@@ -334,6 +353,7 @@ export interface EngineCallbacks {
   onSelectProbe?: (probe: DeepSpaceProbe) => void
   onTargetChanged?: (bodyId: CelestialBodyId) => void
   onSurfaceViewChanged?: (view: SurfaceObserverState | null) => void
+  onCupolaViewChanged?: (view: CupolaObserverState | null) => void
   onTourEnded?: () => void
 }
 
@@ -1002,6 +1022,9 @@ export class GlobeEngine {
   private deepFieldStars: THREE.Points | null = null
   private deepFieldStarsMat: THREE.ShaderMaterial | null = null
   private deepSpaceSky: DeepSpaceSkyDome | null = null
+  private surfaceSkyDome: SurfaceSkyDomeRuntime | null = null
+  private surfaceStarVisibility = 1.0
+  private surfaceTwinkle = 0.0
   private skyExposure = 1.0
   private starExposure = 1.0
   private lastExposureReal = 0
@@ -1015,6 +1038,7 @@ export class GlobeEngine {
   private flyToStartTime = 0
   private flyToDurationMs = FLY_TO_MAX_MS
   private surfaceView: ActiveSurfaceView | null = null
+  private cupolaView: ActiveCupolaView | null = null
   private lastSurfaceDragPos = { x: 0, y: 0 }
   private deferredCompileTimer: number | null = null
   private reducedMotion = false
@@ -1418,6 +1442,8 @@ export class GlobeEngine {
     this.skyGroup.add(this.makeStars())
     this.deepFieldStars = this.makeDeepFieldStars()
     this.skyGroup.add(this.deepFieldStars)
+    this.surfaceSkyDome = createSurfaceSkyDome()
+    this.skyGroup.add(this.surfaceSkyDome.mesh)
     this.scene.add(this.skyGroup)
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -2305,8 +2331,10 @@ export class GlobeEngine {
       }
     }
 
-    const targetStarExp = Math.min(1.0, Math.max(0.54, 1.0 - glare * 0.48))
-    const targetSkyExp = Math.min(1.0, Math.max(0.26, 1.0 - glare * 0.72))
+    const targetStarExp =
+      Math.min(1.0, Math.max(0.54, 1.0 - glare * 0.48)) * this.surfaceStarVisibility
+    const targetSkyExp =
+      Math.min(1.0, Math.max(0.26, 1.0 - glare * 0.72)) * this.surfaceStarVisibility
     const damp = this.reducedMotion ? 1.0 : 1.0 - Math.exp(-3.4 * dt)
     this.starExposure += (targetStarExp - this.starExposure) * damp
     this.skyExposure += (targetSkyExp - this.skyExposure) * damp
@@ -2314,9 +2342,11 @@ export class GlobeEngine {
     this.deepSpaceSky?.update(this.tmpVec1, this.skyExposure)
     if (this.starsMat) {
       this.starsMat.uniforms.uExposure.value = this.starExposure
+      this.starsMat.uniforms.uTwinkle.value = this.surfaceTwinkle
     }
     if (this.deepFieldStarsMat) {
       this.deepFieldStarsMat.uniforms.uExposure.value = this.skyExposure
+      this.deepFieldStarsMat.uniforms.uTwinkle.value = this.surfaceTwinkle
     }
   }
 
@@ -2671,6 +2701,30 @@ export class GlobeEngine {
     return null
   }
 
+  /** Current interpolated ECI velocity of a satellite (unit space / sec). */
+  eciVelocity(index: number, out: THREE.Vector3): THREE.Vector3 | null {
+    const simS = this.cb.getSimTime() / 1000
+    const dur = Math.max(this.t1 - this.t0, 0.001)
+    const s = Math.min(Math.max((simS - this.t0) / dur, 0), 1)
+    const s2 = s * s
+    const dh00 = (6 * s2 - 6 * s) / dur
+    const dh10 = 3 * s2 - 4 * s + 1
+    const dh01 = (-6 * s2 + 6 * s) / dur
+    const dh11 = 3 * s2 - 2 * s
+    for (const g of this.groups) {
+      if (index >= g.offset && index < g.offset + g.count) {
+        const i = (index - g.offset) * 3
+        out.set(
+          dh00 * g.p0[i] + dh10 * g.v0[i] + dh01 * g.p1[i] + dh11 * g.v1[i],
+          dh00 * g.p0[i + 1] + dh10 * g.v0[i + 1] + dh01 * g.p1[i + 1] + dh11 * g.v1[i + 1],
+          dh00 * g.p0[i + 2] + dh10 * g.v0[i + 2] + dh01 * g.p1[i + 2] + dh11 * g.v1[i + 2],
+        )
+        return out
+      }
+    }
+    return null
+  }
+
   /** Segment camera->satellite versus Earth sphere. */
   private isOccluded(p: THREE.Vector3): boolean {
     const c = this.camera.position
@@ -2760,7 +2814,7 @@ export class GlobeEngine {
 
   private onPointerUp = (e: PointerEvent) => {
     this.isPointerDown = false
-    if (this.surfaceView) return
+    if (this.surfaceView || this.cupolaView) return
     const moved = Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y)
     if (moved > 5) return // globe drag — never a selection
     const idx = this.pick(e.clientX, e.clientY, 12)
@@ -2861,6 +2915,23 @@ export class GlobeEngine {
   }
 
   private onPointerMove = (e: PointerEvent) => {
+    if (this.cupolaView) {
+      if (this.isPointerDown) {
+        if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+          this.isPointerDown = false
+          return
+        }
+        const dx = e.clientX - this.lastSurfaceDragPos.x
+        const dy = e.clientY - this.lastSurfaceDragPos.y
+        this.lastSurfaceDragPos = { x: e.clientX, y: e.clientY }
+        this.cupolaView.yaw -= dx * 0.0042
+        this.cupolaView.pitch = Math.max(
+          -1.45,
+          Math.min(0.85, this.cupolaView.pitch + dy * 0.0038),
+        )
+      }
+      return
+    }
     if (this.surfaceView) {
       if (this.isPointerDown) {
         if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
@@ -3081,8 +3152,10 @@ export class GlobeEngine {
       this.asteroidSwarm.update(simS)
     }
 
-    // Camera Fly-To, Surface Observer & Up-Close Focus Lerping — supports all celestial bodies
-    if (this.surfaceView) {
+    // Camera Fly-To, ISS Cupola, Surface Observer & Up-Close Focus Lerping
+    if (this.cupolaView) {
+      this.applyCupolaCamera()
+    } else if (this.surfaceView) {
       this.applySurfaceObserverCamera()
     } else if (this.isCinematicTourActive) {
       const now = performance.now()
@@ -3251,7 +3324,7 @@ export class GlobeEngine {
       }
     }
 
-    if (!this.surfaceView) {
+    if (!this.surfaceView && !this.cupolaView) {
       this.controls.update()
     }
     this.updateTextureLod()
@@ -3492,6 +3565,7 @@ export class GlobeEngine {
       throw new Error(`Cinematic tour requires a valid narration duration, received ${audioDurationS}`)
     }
     if (this.surfaceView) this.exitSurfaceView(false)
+    if (this.cupolaView) this.exitCupolaView(false)
     this.isCinematicTourActive = true
     this.tourTargetIndex = 0
     this.tourAudioDurationS = audioDurationS
@@ -3616,6 +3690,7 @@ export class GlobeEngine {
     const info = this.getTargetBodyInfo(bodyId)
     if (!info) return false
 
+    if (this.cupolaView) this.exitCupolaView(false)
     this.isCinematicTourActive = false
     this.flyToActive = false
     this.focusTarget = bodyId
@@ -3666,7 +3741,15 @@ export class GlobeEngine {
 
     this.surfaceView = { bodyId, lat, lon, label, azimuth, elevation }
     this.applySurfaceObserverCamera()
-    this.cb.onSurfaceViewChanged?.({ bodyId, lat, lon, label })
+    this.cb.onSurfaceViewChanged?.({
+      bodyId,
+      lat,
+      lon,
+      label,
+      sunElevationDeg: this.surfaceView.sunElevationDeg,
+      skyPhase: this.surfaceView.skyPhase,
+      hasAtmosphere: this.surfaceView.hasAtmosphere,
+    })
     return true
   }
 
@@ -3675,6 +3758,13 @@ export class GlobeEngine {
     if (!this.surfaceView) return
     const bodyId = this.surfaceView.bodyId
     this.surfaceView = null
+    this.surfaceStarVisibility = 1.0
+    this.surfaceTwinkle = 0.0
+    this.surfaceSkyDome?.update({
+      bodyId: null,
+      localUp: Z_AXIS,
+      sunDir: this.earthMat.uniforms.uSunDir.value as THREE.Vector3,
+    })
     this.camera.up.set(0, 0, 1)
     this.controls.enabled = true
     this.controls.autoRotate = !this.reducedMotion
@@ -3761,10 +3851,136 @@ export class GlobeEngine {
     this.camera.up.copy(worldUp)
     this.camera.lookAt(lookTarget)
     this.controls.target.copy(lookTarget)
+
+    // Update physical surface atmospheric sky dome (Earth blue/sunset, Mars dusty/blue sunset, vacuum on airless moons)
+    if (this.surfaceSkyDome) {
+      const sunFromObs = this.tmpVec4.copy(this.sun.position).sub(worldPos)
+      if (sunFromObs.lengthSq() > 1e-6) sunFromObs.normalize()
+      else sunFromObs.set(1, 0, 0)
+      const sky = this.surfaceSkyDome.update({
+        bodyId: this.surfaceView.bodyId,
+        localUp: worldUp,
+        sunDir: sunFromObs,
+      })
+      this.surfaceStarVisibility = sky.starVisibility
+      this.surfaceTwinkle = sky.twinkle
+      if (
+        this.surfaceView.skyPhase !== sky.skyPhase ||
+        this.surfaceView.hasAtmosphere !== sky.hasAtmosphere ||
+        Math.abs((this.surfaceView.sunElevationDeg ?? 999) - sky.sunElevationDeg) >= 2
+      ) {
+        this.surfaceView.skyPhase = sky.skyPhase
+        this.surfaceView.hasAtmosphere = sky.hasAtmosphere
+        this.surfaceView.sunElevationDeg = sky.sunElevationDeg
+        this.cb.onSurfaceViewChanged?.({
+          bodyId: this.surfaceView.bodyId,
+          lat: this.surfaceView.lat,
+          lon: this.surfaceView.lon,
+          label: this.surfaceView.label,
+          skyPhase: sky.skyPhase,
+          hasAtmosphere: sky.hasAtmosphere,
+          sunElevationDeg: sky.sunElevationDeg,
+        })
+      }
+    }
+  }
+
+  /**
+   * Locks the camera inside an orbiting spacecraft's LVLH (Local Vertical,
+   * Local Horizontal) frame — designed for the ISS Cupola window overlooking
+   * Earth's curved horizon, city lights, clouds, and 3D polar auroras.
+   */
+  enterCupolaView(satIndex: number, norad: number, label: string): boolean {
+    const pos = this.eciPosition(satIndex, this.tmpVec1)
+    if (!pos || pos.lengthSq() < 0.9) return false
+    if (this.surfaceView) this.exitSurfaceView(false)
+
+    this.isCinematicTourActive = false
+    this.flyToActive = false
+    this.focusTarget = 'earth'
+    this.controls.enabled = false
+    this.controls.autoRotate = false
+    this.pinMarker.visible = false
+
+    this.camera.near = 0.002
+    this.camera.updateProjectionMatrix()
+
+    this.cupolaView = {
+      satIndex,
+      norad,
+      label,
+      yaw: 0,
+      pitch: -0.58, // natural downward Cupola vista across Earth's horizon
+    }
+    this.applyCupolaCamera()
+    this.cb.onCupolaViewChanged?.({ satIndex, norad, label })
+    return true
+  }
+
+  exitCupolaView(flyBackToOrbit = true) {
+    if (!this.cupolaView) return
+    this.cupolaView = null
+    this.camera.up.set(0, 0, 1)
+    this.camera.near = 0.08
+    this.camera.updateProjectionMatrix()
+    this.controls.enabled = true
+    this.controls.autoRotate = !this.reducedMotion
+    if (flyBackToOrbit) {
+      this.focusTarget = 'earth'
+      this.controls.target.set(0, 0, 0)
+      this.camera.position.set(1.0, -2.75, 1.35)
+      this.hasLastFocusPos = false
+    }
+    this.cb.onCupolaViewChanged?.(null)
+  }
+
+  isCupolaViewActive(): boolean {
+    return this.cupolaView !== null
+  }
+
+  private applyCupolaCamera() {
+    if (!this.cupolaView) return
+    const pos = this.eciPosition(this.cupolaView.satIndex, this.tmpVec1)
+    if (!pos || pos.lengthSq() < 0.9) {
+      this.exitCupolaView(true)
+      return
+    }
+    const radialUp = this.tmpVec2.copy(pos).normalize()
+    const vel = this.eciVelocity(this.cupolaView.satIndex, this.tmpVec3)
+    let prograde = this.tmpVec3
+    if (vel && vel.lengthSq() > 1e-12) {
+      // Project velocity orthogonal to radialUp to obtain local horizontal orbital forward
+      prograde.addScaledVector(radialUp, -vel.dot(radialUp))
+      if (prograde.lengthSq() > 1e-12) prograde.normalize()
+      else prograde.set(0, 1, 0)
+    } else {
+      prograde = this.tmpVec3.crossVectors(Z_AXIS, radialUp)
+      if (prograde.lengthSq() > 1e-6) prograde.normalize()
+      else prograde.set(1, 0, 0)
+    }
+    const right = this.tmpVec4.crossVectors(prograde, radialUp).normalize()
+
+    const cosP = Math.cos(this.cupolaView.pitch)
+    const sinP = Math.sin(this.cupolaView.pitch)
+    const cosY = Math.cos(this.cupolaView.yaw)
+    const sinY = Math.sin(this.cupolaView.yaw)
+
+    const lookDirX =
+      prograde.x * (cosP * cosY) + right.x * (cosP * sinY) + radialUp.x * sinP
+    const lookDirY =
+      prograde.y * (cosP * cosY) + right.y * (cosP * sinY) + radialUp.y * sinP
+    const lookDirZ =
+      prograde.z * (cosP * cosY) + right.z * (cosP * sinY) + radialUp.z * sinP
+
+    this.camera.position.copy(pos)
+    this.camera.up.copy(radialUp)
+    this.controls.target.set(pos.x + lookDirX, pos.y + lookDirY, pos.z + lookDirZ)
+    this.camera.lookAt(this.controls.target)
   }
 
   setFocusTarget(target: CelestialBodyId) {
     if (this.surfaceView) this.exitSurfaceView(false)
+    if (this.cupolaView) this.exitCupolaView(false)
     const isSameTarget = this.focusTarget === target
     this.focusTarget = target
     this.pinMarker.visible = false
@@ -3903,6 +4119,7 @@ export class GlobeEngine {
   /** Smoothly aims the camera at a deep-space probe's current Horizons scene position. */
   focusProbe(probeId: string): boolean {
     if (this.surfaceView) this.exitSurfaceView(false)
+    if (this.cupolaView) this.exitCupolaView(false)
     const simMs = this.cb.getSimTime()
     const heliocentric = getProbeHeliocentricAu(probeId, simMs)
     if (!heliocentric) return false

@@ -1,6 +1,10 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as satellite from 'satellite.js'
-import { GlobeEngine, type SurfaceObserverState } from '@/lib/globe-engine'
+import {
+  GlobeEngine,
+  type CupolaObserverState,
+  type SurfaceObserverState,
+} from '@/lib/globe-engine'
 import { formatUtc, tleAge, UI_GROUPS } from '@/lib/satellites'
 import { satrecFromElements } from '@/lib/omm'
 import type { SatInfo } from '@/lib/satellites'
@@ -75,6 +79,7 @@ import {
 // separate chunks instead of weighing down the first paint.
 const ScaleSandboxModal = lazy(() => import('@/components/hud/ScaleSandboxModal'))
 const LandingSiteModal = lazy(() => import('@/components/hud/LandingSiteModal'))
+const IssCupolaOverlay = lazy(() => import('@/components/hud/IssCupolaOverlay'))
 const MissionTimelinePanel = lazy(() => import('@/components/hud/MissionTimelinePanel'))
 const EarthObservatoryPanel = lazy(() => import('@/components/hud/EarthObservatoryPanel'))
 const SmallBodiesPanel = lazy(() => import('@/components/hud/SmallBodiesPanel'))
@@ -151,6 +156,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   const [bodySelectionRevision, setBodySelectionRevision] = useState(0)
   const [selectedPin, setSelectedPin] = useState<{ lat: number; lon: number; text: string; landingSite?: LandingSite | null } | null>(null)
   const [surfaceView, setSurfaceView] = useState<SurfaceObserverState | null>(null)
+  const [cupolaView, setCupolaView] = useState<CupolaObserverState | null>(null)
   const fpsRef = useRef<HTMLDivElement | null>(null)
 
   // Panel visibility states
@@ -1033,6 +1039,7 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
       },
       onTargetChanged: (body) => setFocusBody(body),
       onSurfaceViewChanged: (view) => setSurfaceView(view),
+      onCupolaViewChanged: (view) => setCupolaView(view),
       onTourEnded: () => setIsCinematicTourActive(false),
       orbitProvider,
       footprintProvider,
@@ -1199,6 +1206,10 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (engineRef.current?.isCupolaViewActive()) {
+          engineRef.current.exitCupolaView()
+          return
+        }
         if (engineRef.current?.isSurfaceViewActive()) {
           engineRef.current.exitSurfaceView()
           return
@@ -1231,6 +1242,51 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     },
     [selectSat],
   )
+
+  const handleEnterCupolaForSat = useCallback(
+    (satIndex: number, sat: SatInfo) => {
+      const engine = engineRef.current
+      if (!engine) return
+      if (engine.isCupolaViewActive()) {
+        engine.exitCupolaView()
+        return
+      }
+      selectSat(satIndex)
+      setSelectedProbe(null)
+      setSelectedPin(null)
+      setLayersOpen(false)
+      setMobilePlanetInfoOpen(false)
+      const ok = engine.enterCupolaView(satIndex, sat.norad, sat.name)
+      if (!ok) {
+        setSearchNotice(
+          uiLanguage === 'tr'
+            ? `${sat.name} yörünge konumu henüz hesaplanmadı; birkaç saniye bekleyip tekrar deneyin.`
+            : `${sat.name} orbital position is still warming up; try again in a moment.`,
+        )
+      }
+    },
+    [selectSat, uiLanguage],
+  )
+
+  const handleEnterIssCupola = useCallback(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    if (engine.isCupolaViewActive()) {
+      engine.exitCupolaView()
+      return
+    }
+    const list = satsRef.current
+    const idx = list.findIndex((s) => s.norad === 25544 || /ISS\s*\(ZARYA\)/i.test(s.name))
+    if (idx === -1) {
+      setSearchNotice(
+        uiLanguage === 'tr'
+          ? 'ISS (NORAD 25544) aktif uydu setinde bulunamadı.'
+          : 'ISS (NORAD 25544) was not found in the active satellite catalog.',
+      )
+      return
+    }
+    handleEnterCupolaForSat(idx, list[idx])
+  }, [handleEnterCupolaForSat, uiLanguage])
 
   // Close layers when tapping 3D canvas on mobile
   const handleCanvasClick = useCallback(() => {
@@ -1417,6 +1473,8 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
     skywatchVisible: skywatchOpen,
     onToggleTransfer: handleToggleTransfer,
     transferVisible: transferOpen,
+    onEnterIssCupola: handleEnterIssCupola,
+    cupolaActive: cupolaView !== null,
     graphicsQuality,
     onChangeGraphicsQuality: handleChangeGraphicsQuality,
   }
@@ -1645,6 +1703,19 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
           <span aria-hidden="true">👁️</span>
           <div className="min-w-0">
             <span className="font-semibold text-white">{surfaceView.label}</span>
+            {typeof surfaceView.sunElevationDeg === 'number' && (
+              <span className="ml-2 font-mono text-[9.5px] text-amber-200/90">
+                {surfaceView.hasAtmosphere
+                  ? surfaceView.skyPhase === 'day'
+                    ? t('Gündüz gökyüzü', 'Daytime sky')
+                    : surfaceView.skyPhase === 'twilight'
+                      ? t('Alacakaranlık', 'Twilight')
+                      : t('Gece · yıldızlar', 'Night · stars')
+                  : t('Vakum uzay', 'Vacuum sky')}{' '}
+                ({surfaceView.sunElevationDeg >= 0 ? '+' : ''}
+                {Math.round(surfaceView.sunElevationDeg)}° ☀)
+              </span>
+            )}
             <span className="ml-2 hidden text-[10px] text-cyan-300/80 sm:inline">
               {t('Gökyüzünü sürükleyerek incele', 'Drag to pan the sky')}
             </span>
@@ -1941,8 +2012,24 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
         0 fps
       </div>
 
+      {/* ============ ISS CUPOLA VIEWPORT OVERLAY ============ */}
+      {cupolaView && (
+        <LazyPanelBoundary
+          language={uiLanguage}
+          label={t('ISS Cupola', 'ISS Cupola')}
+          onClose={() => engineRef.current?.exitCupolaView()}
+        >
+          <IssCupolaOverlay
+            view={cupolaView}
+            telemetry={telemetry}
+            language={uiLanguage}
+            onExit={() => engineRef.current?.exitCupolaView()}
+          />
+        </LazyPanelBoundary>
+      )}
+
       {/* ============ SATELLITE DETAIL PANEL ============ */}
-      {selSat && (
+      {selSat && !cupolaView && (
         <DetailPanel
           sat={selSat}
           language={uiLanguage}
@@ -1950,9 +2037,13 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
           showOrbit={showOrbit}
           showFoot={showFoot}
           follow={follow}
+          cupolaActive={cupolaView !== null}
           onToggleOrbit={() => setShowOrbit((v) => !v)}
           onToggleFoot={() => setShowFoot((v) => !v)}
           onToggleFollow={() => setFollow((v) => !v)}
+          onToggleCupola={() => {
+            if (selectedIndex !== null) handleEnterCupolaForSat(selectedIndex, selSat)
+          }}
           onClose={() => selectSat(null)}
         />
       )}

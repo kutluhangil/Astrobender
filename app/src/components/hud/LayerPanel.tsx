@@ -47,6 +47,8 @@ interface LayerPanelProps {
   skywatchVisible?: boolean
   onToggleTransfer?: () => void
   transferVisible?: boolean
+  onEnterIssCupola?: () => void
+  cupolaActive?: boolean
   graphicsQuality?: GraphicsQuality
   onChangeGraphicsQuality?: (quality: GraphicsQuality) => void
   language?: UiLanguage
@@ -83,6 +85,8 @@ export default function LayerPanel({
   skywatchVisible = false,
   onToggleTransfer,
   transferVisible = false,
+  onEnterIssCupola,
+  cupolaActive = false,
   graphicsQuality = 'auto',
   onChangeGraphicsQuality,
   language = 'tr',
@@ -319,8 +323,24 @@ export default function LayerPanel({
 
       {/* Satellite Layers */}
       <div>
-        <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.25em] text-slate-500">
-          {t('Dünya Uyduları', 'Earth Satellites')}
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="font-mono text-[10px] uppercase tracking-[0.25em] text-slate-500">
+            {t('Dünya Uyduları', 'Earth Satellites')}
+          </span>
+          {onEnterIssCupola && (
+            <button
+              type="button"
+              onClick={onEnterIssCupola}
+              className={`rounded border px-1.5 py-0.5 font-mono text-[8.5px] font-semibold transition-colors ${
+                cupolaActive
+                  ? 'border-sky-400/60 bg-sky-400/20 text-sky-100'
+                  : 'border-cyan-400/35 bg-cyan-400/10 text-cyan-200 hover:bg-cyan-400/20'
+              }`}
+              title={t('ISS yörüngesinden Dünya ufkunu izle', 'Watch Earth horizon from the ISS Cupola')}
+            >
+              🪟 ISS Cupola
+            </button>
+          )}
         </div>
         <div className="space-y-0.5 max-h-[20vh] md:max-h-[140px] overflow-y-auto pr-1">
           {UI_GROUPS.map((g, i) => (

@@ -24,6 +24,74 @@ export interface OccluderSphere {
   radius: number
 }
 
+export interface OblatenessSpec {
+  /** NASA/IAU geometric flattening f = (R_eq - R_polar) / R_eq. */
+  flattening: number
+  /** Polar scale ratio (1 - f) applied along the +Z spin axis. */
+  polarScale: number
+}
+
+/**
+ * NASA Planetary Fact Sheet oblateness (ellipticity) values.
+ * Rapidly spinning fluid giants bulge noticeably at their equators:
+ * Saturn (~9.8%), Jupiter (~6.5%), Uranus (~2.3%), Neptune (~1.7%).
+ */
+export const PLANET_OBLATENESS: Readonly<Record<string, OblatenessSpec>> = {
+  mars: { flattening: 0.00589, polarScale: 0.99411 },
+  jupiter: { flattening: 0.06487, polarScale: 0.93513 },
+  saturn: { flattening: 0.09796, polarScale: 0.90204 },
+  uranus: { flattening: 0.02293, polarScale: 0.97707 },
+  neptune: { flattening: 0.01708, polarScale: 0.98292 },
+}
+
+/**
+ * Analytical optical-depth profile of Saturn's main rings (C, B, Cassini
+ * Division, A, Encke Gap) in multiples of Saturn's equatorial radius.
+ * Used to sharpen Cassini-grade multi-band ring shadows projected onto Saturn's cloud tops.
+ */
+export function saturnRingOpticalDepth(radiusRatio: number): number {
+  if (radiusRatio < 1.24 || radiusRatio > 2.45) return 0
+  // Translucent inner C Ring (1.24 .. 1.525 R_S)
+  if (radiusRatio < 1.525) {
+    const t = (radiusRatio - 1.24) / (1.525 - 1.24)
+    return 0.14 + 0.16 * t
+  }
+  // Dense opaque B Ring (1.525 .. 1.95 R_S) with ringlets
+  if (radiusRatio < 1.95) {
+    const t = (radiusRatio - 1.525) / (1.95 - 1.525)
+    return 0.78 + 0.16 * Math.sin(t * Math.PI)
+  }
+  // Cassini Division (1.95 .. 2.025 R_S) — near-transparent gap letting sunlight band through
+  if (radiusRatio < 2.025) {
+    return 0.04
+  }
+  // Encke Gap (2.208 .. 2.222 R_S) inside A Ring
+  if (radiusRatio >= 2.208 && radiusRatio <= 2.222) {
+    return 0.05
+  }
+  // Outer A Ring (2.025 .. 2.45 R_S)
+  const t = (radiusRatio - 2.025) / (2.45 - 2.025)
+  return Math.max(0, 0.56 * (1 - 0.35 * t))
+}
+
+/**
+ * Physical Danjon lunar eclipse refraction tint:
+ * - Outer umbra / penumbra border (eclipseLight ~0.12..0.48): subtle Chappuis ozone turquoise fringe
+ * - Deep total umbra (eclipseLight < 0.12): Rayleigh-refracted coppery Blood Moon glow
+ */
+export function computeLunarEclipseTint(eclipseLight: number): [number, number, number] {
+  const clamped = Math.max(0, Math.min(1, eclipseLight))
+  const umbra = 1 - clamped
+  const copper = Math.pow(umbra, 1.35)
+  // Turquoise ozone fringe peaks cleanly near the edge of Earth's umbra shadow
+  const ozonePeak = Math.exp(-Math.pow((clamped - 0.24) / 0.13, 2))
+  return [
+    0.50 * copper + 0.04 * ozonePeak,
+    0.115 * copper + 0.15 * ozonePeak,
+    0.04 * copper + 0.24 * ozonePeak,
+  ]
+}
+
 /** Mean heliocentric distance in AU per planetary system (used for true solar angular disc). */
 export const SYSTEM_MEAN_DISTANCE_AU: Readonly<Record<string, number>> = {
   mercury: 0.3871,
@@ -291,6 +359,31 @@ float evaluateEclipseSunlight(
     light *= 1.0 - contact * deepest;
   }
   return light;
+}
+`
+
+/** Shared GLSL Saturn multi-band ring optical-depth profile (C, B, Cassini, A, Encke). */
+export const GLSL_SATURN_RING_SHADOW_FN = /* glsl */ `
+float saturnAnalyticRingOpacity(float ratio) {
+  if (ratio < 1.24 || ratio > 2.45) return 0.0;
+  if (ratio < 1.525) {
+    float t = (ratio - 1.24) / 0.285;
+    return 0.14 + 0.16 * t;
+  }
+  if (ratio < 1.95) {
+    float t = (ratio - 1.525) / 0.425;
+    float ringlets = 0.05 * sin(ratio * 190.0) * cos(ratio * 77.0);
+    return clamp(0.78 + 0.16 * sin(t * 3.14159265) + ringlets, 0.60, 0.96);
+  }
+  if (ratio < 2.025) {
+    return 0.04;
+  }
+  if (ratio >= 2.208 && ratio <= 2.222) {
+    return 0.05;
+  }
+  float t = (ratio - 2.025) / 0.425;
+  float aRinglets = 0.04 * sin(ratio * 220.0);
+  return clamp(0.56 * (1.0 - 0.35 * t) + aRinglets, 0.0, 0.72);
 }
 `
 

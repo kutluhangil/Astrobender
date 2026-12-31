@@ -25,6 +25,7 @@ interface EarthObservatoryPanelProps extends EarthObservatoryState {
   gibsError?: string | null
   onChangeGibsLayer?: (layer: GibsLayerId | null) => void
   onChangeGibsDate?: (dateIso: string) => void
+  onTriggerCmeWave?: () => void
   language?: UiLanguage
 }
 
@@ -55,7 +56,17 @@ function kpTone(kp: number): string {
   return 'text-emerald-100'
 }
 
-function SpaceWeatherCard({ kp, flares, language }: { kp: KpOutlook | null; flares: FlareSummary | null; language: UiLanguage }) {
+function SpaceWeatherCard({
+  kp,
+  flares,
+  onTriggerCmeWave,
+  language,
+}: {
+  kp: KpOutlook | null
+  flares: FlareSummary | null
+  onTriggerCmeWave?: () => void
+  language: UiLanguage
+}) {
   const t = (tr: string, en: string) => pickLanguage(language, tr, en)
   if (!kp && !flares) return null
   return (
@@ -101,6 +112,15 @@ function SpaceWeatherCard({ kp, flares, language }: { kp: KpOutlook | null; flar
           'Kp ≥ 5 is a geomagnetic storm (G1+) that pushes aurora toward mid-latitudes. Flares of M1 and above cause HF radio blackouts (R1+) on the dayside.',
         )}
       </p>
+      {onTriggerCmeWave && (
+        <button
+          type="button"
+          onClick={onTriggerCmeWave}
+          className="mt-2 w-full rounded-lg border border-amber-400/40 bg-amber-400/12 px-2.5 py-1.5 font-mono text-[8.5px] font-semibold text-amber-100 transition-colors hover:bg-amber-400/22"
+        >
+          ☀️ {t('3B Güneş CME Şok Dalgası Gönder', 'Launch 3D Solar CME Shockwave')}
+        </button>
+      )}
     </div>
   )
 }
@@ -134,6 +154,7 @@ export default function EarthObservatoryPanel({
   gibsError = null,
   onChangeGibsLayer,
   onChangeGibsDate,
+  onTriggerCmeWave,
   language = 'tr',
 }: EarthObservatoryPanelProps) {
   const t = (tr: string, en: string) => pickLanguage(language, tr, en)
@@ -231,7 +252,7 @@ export default function EarthObservatoryPanel({
           </div>
         )}
 
-        <SpaceWeatherCard kp={kp} flares={flares} language={language} />
+        <SpaceWeatherCard kp={kp} flares={flares} onTriggerCmeWave={onTriggerCmeWave} language={language} />
 
         {aurora && layerVisibility.aurora && (
           <div className="rounded-xl border border-violet-400/25 bg-violet-400/5 p-2.5">

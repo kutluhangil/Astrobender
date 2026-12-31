@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  PLANET_OBLATENESS,
   PLANET_REGOLITH_PROFILES,
   PLANET_ZONAL_DRIFT_RATES,
   computeEclipseSunlight,
+  computeLunarEclipseTint,
   computeOrenNayar,
   computeSphericalTangentBasis,
+  saturnRingOpticalDepth,
   solarAngularRadiusRad,
 } from '../src/lib/surface-shading.ts'
+import { PLANETS } from '../src/lib/planets.ts'
 
 test('solar angular radius matches physical 1 AU and outer-planet inverse distance scaling', () => {
   const earthSunDeg = (solarAngularRadiusRad('earth') * 180) / Math.PI
@@ -89,4 +93,41 @@ test('analytical spherical tangent basis yields exact Eastward T and Northward B
   assert.ok((PLANET_ZONAL_DRIFT_RATES.jupiter ?? 0) > 0)
   assert.ok((PLANET_ZONAL_DRIFT_RATES.neptune ?? 0) > (PLANET_ZONAL_DRIFT_RATES.jupiter ?? 0))
   assert.ok((PLANET_REGOLITH_PROFILES.moon?.regolith ?? 0) > 0.85)
+})
+
+test('giant planets carry physical NASA oblateness flattening along their +Z polar axis', () => {
+  for (const [id, spec] of Object.entries(PLANET_OBLATENESS)) {
+    const def = PLANETS.find((p) => p.id === id)
+    assert.ok(def && def.shapeScale, `${id} must declare shapeScale`)
+    assert.equal(def.shapeScale[0], 1)
+    assert.equal(def.shapeScale[1], 1)
+    assert.ok(Math.abs(def.shapeScale[2] - spec.polarScale) < 1e-4)
+  }
+  assert.ok(PLANET_OBLATENESS.saturn.flattening > PLANET_OBLATENESS.jupiter.flattening)
+})
+
+test('Saturn ring optical depth resolves opaque B ring, transparent Cassini & Encke gaps, and C/A bands', () => {
+  const cRing = saturnRingOpticalDepth(1.38)
+  const bRing = saturnRingOpticalDepth(1.74)
+  const cassini = saturnRingOpticalDepth(1.985)
+  const aRing = saturnRingOpticalDepth(2.12)
+  const encke = saturnRingOpticalDepth(2.215)
+
+  assert.ok(bRing > 0.85, `Expected dense B ring, got ${bRing}`)
+  assert.ok(cassini < 0.08, `Expected transparent Cassini Division, got ${cassini}`)
+  assert.ok(encke < 0.08, `Expected transparent Encke Gap, got ${encke}`)
+  assert.ok(cRing > 0.1 && cRing < aRing && aRing < bRing)
+  assert.equal(saturnRingOpticalDepth(1.1), 0)
+  assert.equal(saturnRingOpticalDepth(2.6), 0)
+})
+
+test('lunar eclipse tint shifts from ozone turquoise at penumbra edge to copper-red Blood Moon in total umbra', () => {
+  const [rFull, gFull, bFull] = computeLunarEclipseTint(1.0)
+  assert.ok(rFull < 0.01 && gFull < 0.01 && bFull < 0.01)
+
+  const [rEdge, gEdge, bEdge] = computeLunarEclipseTint(0.24)
+  assert.ok(bEdge > gEdge && bEdge > 0.2, `Expected Chappuis ozone blue-turquoise border, got [${rEdge}, ${gEdge}, ${bEdge}]`)
+
+  const [rTotal, gTotal, bTotal] = computeLunarEclipseTint(0.0)
+  assert.ok(rTotal > 0.45 && rTotal > gTotal * 3 && gTotal > bTotal * 2, 'Deep umbra must be copper-red')
 })

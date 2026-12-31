@@ -31,6 +31,7 @@ import {
   compressHeliocentricPosition,
   getBodyEquatorialBasis,
   getGeocentricScenePositions,
+  getSatelliteOrbitSceneRadius,
   getSatelliteScenePosition,
   heliocentricPositionAu,
   samplePlanetOrbitScene,
@@ -42,6 +43,19 @@ import {
 import { COMETS, type CometDefinition } from './comets'
 import { createCometVisual, type CometVisualRuntime } from './comet-effects'
 import { createEnceladusPlume, type EnceladusPlumeRuntime } from './enceladus-plume'
+import {
+  createIoPlasmaTorus,
+  createIoVolcanism,
+  type IoPlasmaTorusRuntime,
+  type IoVolcanismRuntime,
+} from './io-volcanism'
+import {
+  computeSolarActivityLevel,
+  createEarthAuroraCurtains,
+  createSolarCmeWave,
+  type EarthAuroraRuntime,
+  type SolarCmeWaveRuntime,
+} from './space-weather-effects'
 import {
   getLagrangePoints,
   getLagrangeScenePosition,
@@ -65,6 +79,7 @@ import {
 import {
   GLSL_ECLIPSE_OCCLUSION_FN,
   GLSL_OREN_NAYAR_FN,
+  GLSL_SATURN_RING_SHADOW_FN,
   MAX_SURFACE_OCCLUDERS,
   PARENT_PLANETSHINE,
   PLANET_REGOLITH_PROFILES,
@@ -267,6 +282,8 @@ interface PlanetRuntime {
   saturnRing?: SaturnRingRuntime
   bandRing?: ShadowedBandRingRuntime
   enceladusPlume?: EnceladusPlumeRuntime
+  ioVolcanism?: IoVolcanismRuntime
+  ioPlasmaTorus?: IoPlasmaTorusRuntime
   extraCloudsMat?: THREE.ShaderMaterial
   minorMoonPoints?: THREE.Points
   moons: PlanetRuntime[]
@@ -768,9 +785,14 @@ void main() {
   float regolithDiff = orenNayarRegolith(n, uSunDir, v, 0.88, 0.92) * dayGeom;
   vec3 col = texCol * regolithDiff * 0.94 * eclipseLight + texCol * 0.018;
 
-  // Coppery-red Rayleigh atmospheric refraction ("Blood Moon") inside Earth's umbra.
+  // Physical Danjon Blood Moon refraction + subtle Chappuis ozone turquoise fringe near umbra border.
   float umbraAmount = (1.0 - eclipseLight) * dayGeom;
-  col += texCol * vec3(0.46, 0.12, 0.045) * umbraAmount * 0.72;
+  float copperDepth = pow(umbraAmount, 1.35);
+  float ozoneFringe = exp(-pow((eclipseLight - 0.24) / 0.13, 2.0)) * dayGeom;
+  vec3 eclipseRefract =
+    vec3(0.50, 0.115, 0.04) * copperDepth +
+    vec3(0.04, 0.15, 0.24) * ozoneFringe;
+  col += texCol * eclipseRefract * 0.82;
 
   // Phase-dependent Earthshine: blue-white Earth reflection onto the Moon's night hemisphere.
   vec3 earthDir = normalize(-vPosW);
@@ -944,6 +966,11 @@ export class GlobeEngine {
   private earthObservatoryMarkers: THREE.Group
   private fireballMarkers: THREE.Group
   private auroraOverlay: THREE.Points
+  private earthAuroraCurtains: EarthAuroraRuntime
+  private solarCmeWave: SolarCmeWaveRuntime
+  private liveKpIndex = 2.5
+  private cmeImpactBoost = 0
+  private lastLoopS = 0
   private gibsMesh: THREE.Mesh
   private gibsMat: THREE.MeshBasicMaterial
   private gibsTexture: THREE.Texture | null = null
@@ -1237,6 +1264,14 @@ export class GlobeEngine {
     )
     this.auroraOverlay.visible = false
     this.earth.add(this.auroraOverlay)
+
+    // Volumetric 3D polar aurora curtains aligned with Earth's geomagnetic dipole
+    this.earthAuroraCurtains = createEarthAuroraCurtains(EARTH_R_SCENE)
+    this.earth.add(this.earthAuroraCurtains.group)
+
+    // Expanding 3D solar coronal mass ejection (CME) shockwave shell
+    this.solarCmeWave = createSolarCmeWave()
+    this.scene.add(this.solarCmeWave.group)
 
     // --- Cloud Layer — 96×96 sphere (vs old 256×256 = 86% fewer vertices, no visible diff) ---
     const cloudsTex = loader.load(`${import.meta.env.BASE_URL}textures/earth-clouds-4k.webp`)
@@ -1624,6 +1659,8 @@ export class GlobeEngine {
         uSunsetStrength: { value: hasSunset ? 0.26 : 0.0 },
         uPlanetshineDir: { value: new THREE.Vector3(0, 0, 1) },
         uPlanetshineColor: { value: new THREE.Vector3(0, 0, 0) },
+        uShapeScale: { value: new THREE.Vector3(...(def.shapeScale ?? [1, 1, 1])) },
+        uPlanetRadius: { value: def.radius },
         uRingshine: { value: def.id === 'saturn' ? 0.042 : 0.0 },
         uRingShadowEnabled: { value: saturnRingTex ? 1.0 : 0.0 },
         uRingShadowTex: { value: saturnRingTex ?? tex },
@@ -1635,6 +1672,7 @@ export class GlobeEngine {
       vertexShader: /* glsl */ `
           #include <common>
           #include <logdepthbuf_pars_vertex>
+        uniform vec3 uShapeScale;
         varying vec2 vUv;
         varying vec3 vNormalW;
         varying vec3 vPosW;
@@ -1642,7 +1680,9 @@ export class GlobeEngine {
           vUv = uv;
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vPosW = wp.xyz;
-          vNormalW = normalize(mat3(modelMatrix) * normal);
+          // True ellipsoid surface normal under non-uniform oblateness scaling (inverse-transpose).
+          vec3 invScaleN = normal / max(uShapeScale, vec3(0.001));
+          vNormalW = normalize(mat3(modelMatrix) * invScaleN);
           gl_Position = projectionMatrix * viewMatrix * wp;
           #include <logdepthbuf_vertex>
         }
@@ -1669,6 +1709,7 @@ export class GlobeEngine {
         uniform float uSunsetStrength;
         uniform vec3 uPlanetshineDir;
         uniform vec3 uPlanetshineColor;
+        uniform float uPlanetRadius;
         uniform float uRingshine;
         uniform float uRingShadowEnabled;
         uniform sampler2D uRingShadowTex;
@@ -1681,6 +1722,7 @@ export class GlobeEngine {
         varying vec3 vPosW;
 
         ${GLSL_ECLIPSE_OCCLUSION_FN}
+        ${GLSL_SATURN_RING_SHADOW_FN}
         ${GLSL_OREN_NAYAR_FN}
 
         void main() {
@@ -1750,10 +1792,18 @@ export class GlobeEngine {
               float tHit = dot(uPlanetCenter - vPosW, uRingNormal) / den;
               if (tHit > 0.0) {
                 float rHit = length((vPosW + uSunDir * tHit) - uPlanetCenter);
-                if (rHit >= uRingInner && rHit <= uRingOuter) {
-                  float rt = (rHit - uRingInner) / max(uRingOuter - uRingInner, 1e-4);
-                  float rAlpha = texture2D(uRingShadowTex, vec2(rt, 0.5)).a;
-                  ringShade = 1.0 - rAlpha * 0.78;
+                float ratio = rHit / max(uPlanetRadius, 1e-4);
+                if (ratio >= 1.20 && ratio <= 2.48) {
+                  // 3-tap solar-disc penumbra across analytical C/B/Cassini/A/Encke bands + ring texture
+                  float penumbraDr = max(0.004, tHit * uSunAngularRadius / max(uPlanetRadius, 1e-4));
+                  float a0 = saturnAnalyticRingOpacity(ratio);
+                  float a1 = saturnAnalyticRingOpacity(ratio - penumbraDr);
+                  float a2 = saturnAnalyticRingOpacity(ratio + penumbraDr);
+                  float analyticAlpha = a0 * 0.5 + (a1 + a2) * 0.25;
+                  float rt = clamp((rHit - uRingInner) / max(uRingOuter - uRingInner, 1e-4), 0.0, 1.0);
+                  float texAlpha = texture2D(uRingShadowTex, vec2(rt, 0.5)).a;
+                  float combinedAlpha = mix(texAlpha, analyticAlpha, 0.72);
+                  ringShade = 1.0 - combinedAlpha * 0.86;
                 }
               }
             }
@@ -1780,12 +1830,16 @@ export class GlobeEngine {
             col += texCol * uPlanetshineColor * pDot * nightMask;
           }
 
-          // Warm ringshine bouncing onto Saturn's night hemisphere mid-latitudes.
+          // Warm ringshine bouncing onto Saturn's night hemisphere from the sunlit face of the rings.
           if (uRingshine > 0.001) {
-            float nightHem = smoothstep(0.05, -0.35, litGeom);
-            float ringElev = abs(dot(baseN, uRingNormal));
-            float midLat = smoothstep(0.04, 0.28, ringElev) * (1.0 - smoothstep(0.72, 0.98, ringElev));
-            col += texCol * vec3(0.95, 0.90, 0.80) * (uRingshine * nightHem * midLat);
+            float nightHem = smoothstep(0.08, -0.32, litGeom);
+            float sunSide = dot(uSunDir, uRingNormal);
+            float surfSide = dot(baseN, uRingNormal);
+            // Brightest on the hemisphere facing the sunlit side of the ring plane
+            float litFaceMatch = smoothstep(-0.08, 0.25, sign(sunSide) * surfSide);
+            float ringElev = abs(surfSide);
+            float midLat = smoothstep(0.04, 0.26, ringElev) * (1.0 - smoothstep(0.72, 0.98, ringElev));
+            col += texCol * vec3(0.96, 0.90, 0.78) * (uRingshine * nightHem * midLat * (0.25 + 1.15 * litFaceMatch));
           }
 
           gl_FragColor = vec4(min(col, vec3(1.06)), 1.0);
@@ -2015,11 +2069,32 @@ export class GlobeEngine {
       mesh.add(ring)
     }
 
+    // Keep ring plane vertical thickness undistorted by planetary oblateness Z-scale
+    const invPolarZ = def.shapeScale?.[2] ? 1 / def.shapeScale[2] : 1
+    if (ring && invPolarZ !== 1) {
+      ring.scale.set(1, 1, invPolarZ)
+    }
+
     // Enceladus south-polar cryovolcanic water-ice geyser plume
     let enceladusPlume: EnceladusPlumeRuntime | undefined
     if (def.id === 'enceladus') {
       enceladusPlume = createEnceladusPlume(def.radius, this.renderer.getPixelRatio())
       mesh.add(enceladusPlume.group)
+    }
+
+    // Io incandescent night-side lava calderas + ballistic SO2 umbrella plumes
+    let ioVolcanism: IoVolcanismRuntime | undefined
+    if (def.id === 'io') {
+      ioVolcanism = createIoVolcanism(def.radius, this.renderer.getPixelRatio())
+      mesh.add(ioVolcanism.group)
+    }
+
+    // Jupiter's ionized sulfur/oxygen plasma torus carved along Io's orbit
+    let ioPlasmaTorus: IoPlasmaTorusRuntime | undefined
+    if (def.id === 'jupiter') {
+      ioPlasmaTorus = createIoPlasmaTorus(getSatelliteOrbitSceneRadius('io'), def.radius)
+      if (invPolarZ !== 1) ioPlasmaTorus.mesh.scale.set(1, 1, invPolarZ)
+      mesh.add(ioPlasmaTorus.mesh)
     }
 
     // Add historic landing sites to planet/moon surface (hidden by default to keep surfaces clean)
@@ -2083,6 +2158,8 @@ export class GlobeEngine {
       saturnRing,
       bandRing,
       enceladusPlume,
+      ioVolcanism,
+      ioPlasmaTorus,
       extraCloudsMat,
       minorMoonPoints,
       moons: moonRTs,
@@ -2891,6 +2968,8 @@ export class GlobeEngine {
     this.earthMat.uniforms.uCloudOffset.value =
       (((this.clouds.rotation.z - this.earth.rotation.z) / (Math.PI * 2)) % 1 + 1) % 1
     const nowS = performance.now() * 0.001
+    const dtS = this.lastLoopS > 0 ? Math.min(0.1, Math.max(0, nowS - this.lastLoopS)) : 0.016
+    this.lastLoopS = nowS
     this.earthMat.uniforms.uTime.value = nowS
     this.moonMat.uniforms.uTime.value = nowS
     this.sunMat.uniforms.uTime.value = nowS
@@ -2950,6 +3029,22 @@ export class GlobeEngine {
     this.moon.rotation.z = Math.atan2(-moonPosition.y, -moonPosition.x)
     const earthSunDir = this.earthMat.uniforms.uSunDir.value as THREE.Vector3
     ;(this.moonMat.uniforms.uSunDir.value as THREE.Vector3).copy(earthSunDir)
+    this.cmeImpactBoost = this.solarCmeWave.update(
+      dtS,
+      nowS,
+      this.sun.position,
+      this.earth.position,
+      SUN_SCENE_RADIUS,
+      this.reducedMotion,
+    )
+    this.earthAuroraCurtains.update(
+      nowS,
+      earthSunDir,
+      this.liveKpIndex,
+      this.cmeImpactBoost,
+      this.currentTheme,
+      this.reducedMotion,
+    )
 
     // Mutual Earth–Moon angular-disc eclipse occluders + phase-dependent Earthshine.
     ;(this.earthMat.uniforms.uOccluders.value as THREE.Vector4[])[0].set(
@@ -3273,6 +3368,27 @@ export class GlobeEngine {
     }
     if (prt.enceladusPlume) {
       prt.enceladusPlume.update(nowS, bodySunDir, this.reducedMotion)
+    }
+    if (prt.ioVolcanism) {
+      // Detect Jovian eclipse so Io's lava calderas blaze during parent-planet shadow transit
+      let inEclipse = 0
+      if (parentPos && parentRadius > 0) {
+        const toParent = this.tmpVec2.copy(parentPos).sub(mesh.position)
+        const proj = toParent.dot(bodySunDir)
+        if (proj > 0) {
+          const perpSq = Math.max(0, toParent.lengthSq() - proj * proj)
+          inEclipse = perpSq < parentRadius * parentRadius ? 1 : 0
+        }
+      }
+      prt.ioVolcanism.update(nowS, bodySunDir, inEclipse, this.reducedMotion)
+    }
+    if (prt.ioPlasmaTorus) {
+      prt.ioPlasmaTorus.update(
+        nowS,
+        this.camera.position.distanceTo(mesh.position),
+        this.currentTheme,
+        this.reducedMotion,
+      )
     }
 
     // Moon receives parent-planet eclipse umbra + phase-dependent parent planetshine.
@@ -3928,6 +4044,25 @@ export class GlobeEngine {
     this.closeApproachGroup.visible = true
   }
 
+  /** Feeds live NOAA Kp geomagnetic index & GOES X-ray flare flux into 3D space-weather visuals. */
+  setSpaceWeather(kpIndex: number | null, peakFlareFluxWm2: number | null) {
+    if (typeof kpIndex === 'number' && Number.isFinite(kpIndex)) {
+      this.liveKpIndex = Math.max(0, Math.min(9, kpIndex))
+    }
+    const activity = computeSolarActivityLevel(peakFlareFluxWm2)
+    this.sunMat.uniforms.uActivity.value = activity
+    this.sunEffects.setSolarActivity(activity)
+  }
+
+  /** Launches a 3D coronal mass ejection shockwave traveling from the Sun to Earth. */
+  triggerSolarCmeWave(strength?: number) {
+    const effectiveStrength =
+      typeof strength === 'number' && Number.isFinite(strength)
+        ? strength
+        : Math.max(0.55, this.sunMat.uniforms.uActivity.value as number)
+    this.solarCmeWave.trigger(effectiveStrength)
+  }
+
   /** Enables or disables the real-time 3D solar eclipse umbra/penumbra shadow & ground track. */
   setEclipseShadowVisible(visible: boolean, referenceTimeMs?: number) {
     this.eclipseShadowEnabled = visible
@@ -4094,11 +4229,7 @@ export class GlobeEngine {
       this.gibsMesh.visible = false
       if (this.gibsTexture) {
         this.gibsTexture.dispose()
-        if (this.deferredCompileTimer !== null) {
-      window.clearTimeout(this.deferredCompileTimer)
-      this.deferredCompileTimer = null
-    }
-    this.gibsTexture = null
+        this.gibsTexture = null
         this.gibsMat.map = null
         this.gibsMat.needsUpdate = true
       }

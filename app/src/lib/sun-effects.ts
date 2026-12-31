@@ -9,6 +9,7 @@ export interface SunEffectsRuntime {
   prominenceGroup: THREE.Group
   coronaBillboard: THREE.Mesh
   flareGroup: THREE.Group
+  setSolarActivity: (activity: number) => void
   update: (
     timeS: number,
     camera: THREE.PerspectiveCamera,
@@ -77,6 +78,7 @@ const PHOTOSPHERE_FRAG = /* glsl */ `
 uniform sampler2D uSunMap;
 uniform float uTime;
 uniform float uIsLight;
+uniform float uActivity;
 varying vec2 vUv;
 varying vec3 vLocalDir;
 varying vec3 vNormalW;
@@ -140,10 +142,12 @@ void main() {
   float structure = mix(mapLum, 0.52 + (superGran - 0.5) * 0.4, max(poleFade * 0.85, seamFade));
 
   // Active-belt sunspots (dark umbra/penumbra) and bright magnetic faculae
+  // Driven live by GOES X-ray solar activity (0.1 quiet .. 1.0 X-class storm)
   float latBelt = exp(-pow((abs(dir.z) - 0.24) / 0.18, 2.0));
   float spotField = fbm(dir * 6.5 + vec3(2.1, -3.4, 1.7));
-  float spotMask = smoothstep(0.74, 0.86, spotField) * latBelt;
-  float faculaeMask = smoothstep(0.60, 0.76, spotField) * (1.0 - spotMask) * latBelt;
+  float spotThreshold = mix(0.79, 0.67, clamp(uActivity, 0.0, 1.0));
+  float spotMask = smoothstep(spotThreshold, spotThreshold + 0.11, spotField) * latBelt;
+  float faculaeMask = smoothstep(spotThreshold - 0.16, spotThreshold, spotField) * (1.0 - spotMask) * latBelt;
 
   vec3 viewDir = normalize(cameraPosition - vPosW);
   float mu = clamp(dot(normalize(vNormalW), viewDir), 0.0, 1.0);
@@ -157,7 +161,7 @@ void main() {
   // Base AM0 pure white photosphere modulated by granulation & magnetic faculae
   float granContrast = 0.90 + 0.18 * gran + 0.07 * fine + (structure - 0.5) * 0.14;
   // Faculae brighten preferentially near the solar limb (real white-light observation)
-  float faculaeLift = faculaeMask * (0.08 + 0.32 * oneMinusMu);
+  float faculaeLift = faculaeMask * (0.08 + 0.34 * oneMinusMu) * (0.75 + 0.85 * clamp(uActivity, 0.0, 1.0));
 
   vec3 whiteCore = vec3(1.0, 0.988, 0.970);
   vec3 spotCol = vec3(0.32, 0.22, 0.15);
@@ -232,6 +236,7 @@ const CORONA_BILLBOARD_FRAG = /* glsl */ `
 uniform float uTime;
 uniform float uOpacity;
 uniform float uFarFade;
+uniform float uActivity;
 varying vec2 vUv;
 
 float hash12(vec2 p) {
@@ -269,9 +274,10 @@ void main() {
   float eqWeight = 0.82 + 0.28 * pow(abs(dir.x), 1.4);
   float edgeFade = smoothstep(1.0, 0.52, r);
 
+  float activityBoost = 0.88 + 0.42 * clamp(uActivity, 0.0, 1.0);
   float innerGlow = exp(-r * 9.5) * 1.45;
-  float midCorona = exp(-r * 4.2) * 0.42 * streamers * eqWeight;
-  float outerVeil = exp(-r * 1.9) * 0.10 * streamers * uFarFade;
+  float midCorona = exp(-r * 4.2) * 0.42 * streamers * eqWeight * activityBoost;
+  float outerVeil = exp(-r * 1.9) * 0.10 * streamers * uFarFade * activityBoost;
 
   float energy = (innerGlow + midCorona + outerVeil) * edgeFade * uOpacity;
   if (energy < 0.002) discard;
@@ -331,6 +337,7 @@ export function createSunPhotosphereMaterial(sunMapTex: THREE.Texture): THREE.Sh
       uSunMap: { value: sunMapTex },
       uTime: { value: 0 },
       uIsLight: { value: 0 },
+      uActivity: { value: 0.25 },
     },
     vertexShader: PHOTOSPHERE_VERT,
     fragmentShader: PHOTOSPHERE_FRAG,
@@ -480,6 +487,7 @@ export function createSunEffects(sunRadius: number): SunEffectsRuntime {
       uTime: sharedTime,
       uOpacity: { value: 1.0 },
       uFarFade: { value: 1.0 },
+      uActivity: { value: 0.25 },
     },
     vertexShader: CORONA_BILLBOARD_VERT,
     fragmentShader: CORONA_BILLBOARD_FRAG,
@@ -532,6 +540,12 @@ export function createSunEffects(sunRadius: number): SunEffectsRuntime {
   const relTmp = new THREE.Vector3()
   let currentFlare = 0
 
+  let solarActivity = 0.25
+  const setSolarActivity = (activity: number) => {
+    solarActivity = Math.max(0.1, Math.min(1.0, Number.isFinite(activity) ? activity : 0.25))
+    coronaBillboardMat.uniforms.uActivity.value = solarActivity
+  }
+
   const update: SunEffectsRuntime['update'] = (
     timeS,
     camera,
@@ -542,7 +556,7 @@ export function createSunEffects(sunRadius: number): SunEffectsRuntime {
   ) => {
     sharedTime.value = reducedMotion ? 0 : timeS
     const isDark = theme === 'dark'
-    sharedOpacity.value = isDark ? 0.72 : 0.22
+    sharedOpacity.value = (isDark ? 0.68 : 0.22) * (0.85 + 0.45 * solarActivity)
 
     // Orient K-corona billboard toward the camera at the Sun's world position
     coronaBillboard.position.copy(sunWorldPos)
@@ -592,5 +606,5 @@ export function createSunEffects(sunRadius: number): SunEffectsRuntime {
     streakMat.opacity = currentFlare * 0.36
   }
 
-  return { prominenceGroup, coronaBillboard, flareGroup, update }
+  return { prominenceGroup, coronaBillboard, flareGroup, setSolarActivity, update }
 }

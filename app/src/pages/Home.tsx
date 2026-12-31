@@ -458,6 +458,15 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
   useEffect(() => {
     const engine = engineRef.current
     if (!engine) return
+    engine.setSpaceWeather(
+      earthObservatory.kp?.current.kp ?? null,
+      earthObservatory.flares?.strongest?.peakFlux ?? null,
+    )
+  }, [earthObservatory.flares, earthObservatory.kp])
+
+  useEffect(() => {
+    const engine = engineRef.current
+    if (!engine) return
     if (!earthObservatoryOpen) {
       engine.setEarthObservatoryEvents([])
       engine.setAuroraOverlay([])
@@ -1764,6 +1773,14 @@ export default function Home({ initialLanguage }: HomeProps = {}) {
               gibsError={gibsError}
               onChangeGibsLayer={setGibsLayer}
               onChangeGibsDate={setGibsDate}
+              onTriggerCmeWave={() => {
+                engineRef.current?.triggerSolarCmeWave()
+                setSearchNotice(
+                  uiLanguage === 'tr'
+                    ? 'Koronal Kütle Atımı (CME) şok dalgası Güneş’ten Dünya’ya doğru yayılıyor.'
+                    : 'Coronal Mass Ejection (CME) shockwave propagating from the Sun toward Earth.',
+                )
+              }}
             />
           </LazyPanelBoundary>
         </div>

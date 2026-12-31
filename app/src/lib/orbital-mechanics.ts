@@ -1233,3 +1233,9 @@ export function sampleSatelliteOrbitScene(
   }
   return points
 }
+
+/** Returns the semi-major axis of a modelled satellite in Astrobender scene units. */
+export function getSatelliteOrbitSceneRadius(bodyId: SatelliteBodyId): number {
+  const elements = SATELLITE_ELEMENTS[bodyId]
+  return elements.semiMajorAxisKm / elements.kmPerSceneUnit
+}
